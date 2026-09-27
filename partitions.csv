@@ -1,0 +1,35 @@
+# Name,   Type, SubType, Offset,   Size,     Flags
+#
+# Shared OTA-capable partition table for both PlatformIO environments
+# (pioarduino/Arduino and bt-codecs/ESP-IDF) - referenced identically by
+# both via board_build.partitions in platformio.ini, so both frameworks
+# land their images in the same two app slots and boot through the same
+# bootloader/otadata regardless of which one built the running image.
+#
+# 4 MB flash (0x400000). Bootloader + partition table occupy the first
+# 0x9000; everything after that is nvs, otadata, and two equal-size OTA
+# app slots (ota_0/ota_1) - deliberately no separate filesystem
+# partition, since the planned web UI is a single self-contained HTML
+# page embedded in the firmware image itself, not served from a flash
+# filesystem.
+#
+# ota_0/ota_1 size (0x1F8000 = 2016 KiB each) is a straight 50/50 split
+# of everything left after nvs+otadata - not measured against either
+# environment's actual .bin size. VERIFY this before relying on OTA:
+# pioarduino previously used the bundled huge_app.csv, whose single app
+# slot is ~3 MB, so if that build's .bin is anywhere near or over
+# ~2 MB, this table is too tight for it. Check the "Firmware .bin size"
+# PlatformIO prints after `pio run -e pioarduino` and `pio run -e
+# bt-codecs` before flashing this for real.
+nvs,      data, nvs,     0x9000,   0x5000,
+otadata,  data, ota,     0xe000,   0x2000,
+ota_0,    app,  ota_0,   0x10000,  0x1F0000,
+ota_1,    app,  ota_1,   0x200000, 0x1F0000,
+#
+# If a build doesn't fit: either shrink both ota_0/ota_1 equally and
+# add back a small spiffs/littlefs partition (only worth it if you
+# actually end up wanting flash-served web UI assets instead of an
+# embedded page), or drop to a single ota_0-only "OTA overwrite" table
+# with no fallback slot - that's a real downgrade though, since it
+# gives up the rollback safety net CONFIG_APP_ROLLBACK_ENABLE is
+# already set up for, not a free way to get more headroom.

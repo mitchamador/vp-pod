@@ -6,7 +6,12 @@
 # Flash
 CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
-CONFIG_PARTITION_TABLE_CUSTOM=n
+# Actual table lives in partitions.csv (repo root), referenced by
+# board_build.partitions in platformio.ini for BOTH pioarduino and
+# bt-codecs envs - PlatformIO forces CONFIG_PARTITION_TABLE_CUSTOM/
+# _FILENAME from that setting, so this is set here only so this file
+# doesn't contradict it if read on its own.
+CONFIG_PARTITION_TABLE_CUSTOM=y
 
 # Compiler: max performance, no assertion overhead
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
