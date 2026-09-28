@@ -1,5 +1,9 @@
 #include "esPod.h"
 #include "esp_mac.h"
+#include "network.h"
+#ifndef ARDUINO
+#include "esp_heap_caps.h"
+#endif
 #include <string>
 #ifdef ARDUINO
 #include "AudioTools.h"
@@ -161,6 +165,10 @@ void initializeSerial();
 void initializeAudioOutput();
 void initializeStorage();
 std::string resolveBtSinkName();
+#ifndef ARDUINO
+std::string resolveApSsid();
+std::string resolveApPassword();
+#endif
 #pragma endregion
 
 #ifndef ARDUINO
@@ -234,6 +242,23 @@ void setup()
 	initializeAudioOutput();
 
 	initializeStorage();
+
+#ifndef ARDUINO
+	// WiFi/the web UI is bt-codecs-only - see network.h for why (a
+	// Classic BT + WiFi AP coexistence problem specific to pioarduino,
+	// confirmed by testing with this block removed entirely: BT then
+	// connects cleanly every time). Brought up before the Bluetooth
+	// controller starts (not after) so esp_wifi_start() registers with
+	// the coexistence layer first - BT initializing on top of an
+	// already-running WiFi controller is the better-trodden path.
+	ESP_LOGI("HEAP", "free internal before WiFi AP: %u bytes (largest block %u)",
+		(unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+		(unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+
+	std::string apSsid = resolveApSsid();
+	std::string apPassword = resolveApPassword();
+	network::startAccessPoint(apSsid.c_str(), apPassword.c_str());
+#endif
 
 	espod.attachPlaybackSource(btSource);
 
@@ -363,17 +388,42 @@ std::string resolveBtSinkName()
 	std::string stored = storage::getString(SettingsKeys::BtSinkName, "");
 	if (!stored.empty()) return stored;
 
-	// Last 3 bytes of the chip's base MAC - the first 3 are the Espressif
-	// OUI and identical across every one of our own boards, so only the
-	// tail is actually distinguishing.
-	uint8_t mac[6] = {0};
-	esp_efuse_mac_get_default(mac);
-	char suffix[7];
-	snprintf(suffix, sizeof(suffix), "%02X%02X%02X", mac[3], mac[4], mac[5]);
-
-	std::string name = std::string(A2DP_SINK_NAME) + "-" + suffix;
+	std::string name = std::string(A2DP_SINK_NAME) + "-" + network::macSuffix();
 	storage::setString(SettingsKeys::BtSinkName, name);
 	return name;
 }
+
+/// @brief Resolves the web UI's AP SSID the same way: persisted value if
+/// present, else AP_SSID_PREFIX + the same MAC suffix used for the
+/// Bluetooth sink name (not required to match it - both are recomputed
+/// independently from the same deterministic MAC), persisted on first use.
+#ifndef ARDUINO
+std::string resolveApSsid()
+{
+	std::string stored = storage::getString(SettingsKeys::ApSsid, "");
+	if (!stored.empty()) return stored;
+
+	std::string name = std::string(AP_SSID_PREFIX) + "-" + network::macSuffix();
+	storage::setString(SettingsKeys::ApSsid, name);
+	return name;
+}
+
+/// @brief Resolves the web UI's AP password: persisted value if present
+/// (including an explicitly-set empty string for an open network), else
+/// AP_PASSWORD_DEFAULT, persisted on first use so it stays stable and is
+/// what the web UI itself would show/let you change afterwards.
+std::string resolveApPassword()
+{
+	// A sentinel (not "") as the "not found" default, so a *stored*
+	// empty string (the user deliberately switching to an open network
+	// via the web UI) is distinguishable from "nothing persisted yet".
+	const char *NOT_SET = "\x01";
+	std::string stored = storage::getString(SettingsKeys::ApPassword, NOT_SET);
+	if (stored != NOT_SET) return stored;
+
+	storage::setString(SettingsKeys::ApPassword, AP_PASSWORD_DEFAULT);
+	return AP_PASSWORD_DEFAULT;
+}
+#endif
 
 #pragma endregion

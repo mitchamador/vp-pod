@@ -49,6 +49,13 @@ CONFIG_BT_ACL_CONNECTIONS=2
 CONFIG_BT_MULTI_CONNECTION_ENBALE=y
 
 # Controller connection limits
+# DO NOT lower this to 1, even though only 1 Classic BR/EDR (A2DP)
+# connection is ever actually made - already tried, in the patched
+# ESP-IDF fork's own sdkconfig.defaults, before this project existed:
+# caused an immediate local CONNECTING->DISCONNECTED (disc_rsn=NORMAL)
+# on every connection attempt. Fixed there by reverting to the IDF
+# default of 3 (new fork release) - left untouched here for the same
+# reason, WiFi heap pressure notwithstanding.
 CONFIG_BTDM_CTRL_BR_EDR_MAX_ACL_CONN=3
 CONFIG_BTDM_CTRL_BR_EDR_MAX_SYNC_CONN=1
 
@@ -131,10 +138,31 @@ CONFIG_FREERTOS_TIMER_TASK_STACK_DEPTH=4096
 # Minimize IPC stack (only used for cross-core calls)
 CONFIG_ESP_IPC_TASK_STACK_SIZE=1536
 
-# WiFi (for OTA) - static TX buffers use less heap
-CONFIG_ESP_WIFI_STATIC_TX_BUFFER=y
-CONFIG_ESP_WIFI_IRAM_OPT=y
-CONFIG_ESP_WIFI_RX_IRAM_OPT=y
+# WiFi (for OTA).
+# IRAM_OPT/RX_IRAM_OPT are deliberately OFF (IDF default is "y" for
+# both): with the Bluetooth Classic+BLE stack already resident,
+# turning both on overflowed IRAM0 ("IRAM0 segment data does not
+# fit" at link time) the moment esp_wifi was actually linked in for
+# the AP. They trade flash for WiFi throughput/latency we don't
+# need here (a local AP serving settings/OTA to one phone, not a
+# busy access point) - left in flash instead.
+# CONFIG_ESP_WIFI_IRAM_OPT is not set
+# CONFIG_ESP_WIFI_RX_IRAM_OPT is not set
+#
+# STATIC_TX_BUFFER previously here reserves its whole pool (16 x ~1.6KB
+# = ~25KB) eagerly at esp_wifi_init(), on top of the BT Classic+BLE
+# stack that's already resident by the time WiFi comes up (see
+# main.cpp - btSource.begin() runs before network::startAccessPoint()).
+# That reservation itself succeeds, but leaves too little free heap for
+# softAP's own beacon-buffer allocation right after ("wifi: alloc eb
+# len=752 type=4 fail" -> LoadProhibited panic in ieee80211_hostap_attach,
+# an unchecked NULL from that failed alloc). Left as dynamic (the IDF
+# default) instead - allocated on demand rather than reserved upfront,
+# which is exactly the difference that matters at this boot-time
+# pinch point, at the cost of doing so we no longer avoid heap
+# fragmentation under sustained TX load - a non-issue for a local AP
+# serving settings/OTA to a single phone.
+# CONFIG_ESP_WIFI_STATIC_TX_BUFFER is not set
 
 # HTTP/OTA
 CONFIG_ESP_HTTP_CLIENT_ENABLE_DIGEST_AUTH=y

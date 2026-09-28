@@ -72,6 +72,18 @@
 #define ESPIPOD_NAME "ipodESP32"
 #endif
 
+// Web UI Access Point (settings/OTA/device management). SSID gets the same
+// last-3-bytes-of-MAC suffix as A2DP_SINK_NAME (see network::resolveApSsid()
+// in main.cpp) so two boards on the bench show up as distinct APs. Password
+// must be empty (open network) or >=8 chars - WPA2-PSK's own minimum -
+// enforced in network::startAccessPoint().
+#ifndef AP_SSID_PREFIX
+#define AP_SSID_PREFIX "vp-pod"
+#endif
+#ifndef AP_PASSWORD_DEFAULT
+#define AP_PASSWORD_DEFAULT "PASSW0RD"
+#endif
+
 // Serial settings
 #ifndef MAX_PACKET_SIZE
 #define MAX_PACKET_SIZE 1024

@@ -15,5 +15,7 @@ namespace SettingsKeys
     constexpr const char *esPodName = "espod_name";
     constexpr const char *SuspendTimeoutSec = "suspend_timeout_s";
     constexpr const char *BtSinkName = "bt_sink_name";
+    constexpr const char *ApSsid = "ap_ssid";
+    constexpr const char *ApPassword = "ap_password";
     constexpr const char *TranslitTrackTitle = "translit_track_title";
 }
