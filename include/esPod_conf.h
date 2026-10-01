@@ -25,9 +25,31 @@
 #define SEEK_MODE_DEFAULT SeekMode::FastForwardRewindPressHoldRelease
 #endif
 // Toggling Shuffle twice within this window (off->on->off or on->off->on)
-// calls shuffleSwitch().
+// calls shuffleSwitch(). pioarduino only - on bt-codecs the same SetShuffle
+// handler instead runs the MODE_SWITCH_GESTURE_* logic below (see
+// L0x04.cpp): the two targets no longer share a Shuffle gesture, since
+// bt-codecs' old cycle-SeekMode behavior is being replaced by a web UI
+// setting, and pioarduino has no web UI to move it into.
 #ifndef SHUFFLE_TOGGLE_WINDOW_MS
 #define SHUFFLE_TOGGLE_WINDOW_MS 3000
+#endif
+// bt-codecs only. MODE_SWITCH_GESTURE_TOGGLE_COUNT rapid Shuffle toggles
+// (on/off/on/off by default - 4) within MODE_SWITCH_GESTURE_WINDOW_MS of
+// each other boots into AP/web-UI mode on the next reboot (SettingsKeys::
+// BootAp) - for hardware with no SWITCH_MODE_KEY wired (see below), e.g.
+// the car-installed esp32-d1-mini.
+#ifndef MODE_SWITCH_GESTURE_WINDOW_MS
+#define MODE_SWITCH_GESTURE_WINDOW_MS 3000
+#endif
+#ifndef MODE_SWITCH_GESTURE_TOGGLE_COUNT
+#define MODE_SWITCH_GESTURE_TOGGLE_COUNT 4
+#endif
+// bt-codecs only. How long SWITCH_MODE_KEY (main.cpp, formerly
+// RESET_STATE_KEY) must be held to boot into AP/web-UI mode. pioarduino
+// keeps the old 10s-hold forgetBtConnection() behavior on the same key,
+// unchanged, since it has no web UI to move "forget connection" into.
+#ifndef MODE_SWITCH_HOLD_MS
+#define MODE_SWITCH_HOLD_MS 5000
 #endif
 // default value for TRACK_POSITION_FIX
 #ifndef TRACK_POSITION_FIX_DEFAULT

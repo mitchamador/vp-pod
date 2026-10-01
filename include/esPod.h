@@ -107,7 +107,6 @@ public:
     byte playStatusNotificationState = NOTIF_OFF; // Current state of the Notifications engine
     byte trackChangeAckPending = 0x00;            // Indicate there is a pending track change.
     uint32_t trackChangeTimestamp = 0;            // Trigger for the last track change request. Time outs the pending track change.
-    byte shuffleStatus = 0x00;                    // 00 No Shuffle, 0x01 Tracks 0x02 Albums
     byte repeatStatus = 0x00;                     // 00 Repeat off, 01 One track, 02 All tracks
 
     // TrackList variables
@@ -132,9 +131,10 @@ public:
     const char *_peer_name = nullptr;
 
     // Runtime seek mode (see SEEK_MODE_DEFAULT/SHUFFLE_TOGGLE_WINDOW_MS
-    // in esPod_conf.h) and the hidden double-shuffle-toggle gesture that flips it.
+    // in esPod_conf.h) - the hidden double-shuffle-toggle gesture that
+    // flips it, and shuffleStatus itself, are now private (see below) -
+    // setShuffle() is the only way in from outside esPod.
     SeekMode _seekMode = SEEK_MODE_DEFAULT;
-    uint32_t _lastShuffleToggleTimestamp = INVALID_TIMESTAMP;
 
     uint16_t _pbCmdTickCount = 0;
 
@@ -157,6 +157,14 @@ public:
     /// itself is ready - see storage.h.
     void loadSettingsFromStorage();
 
+    /// @brief Applies an incoming Lingo SetShuffle command: updates
+    /// shuffleStatus and runs the gesture detection that used to live in
+    /// L0x04 (double-toggle shuffleSwitch() on pioarduino / N-toggle
+    /// AP-mode-entry on bt-codecs, see esPod.cpp) - moved here so
+    /// shuffleStatus and the gesture-tracking members can be private;
+    /// nothing outside esPod needs them directly.
+    void setShuffle(byte newStatus);
+
     /// @brief double-shuffle gesture
     void shuffleSwitch();
 
@@ -172,6 +180,18 @@ public:
     void cycleSeekMode();
 
 private:
+    // shuffleStatus and the gesture-tracking state below are only ever
+    // touched through setShuffle() now - see its declaration above.
+    byte shuffleStatus = 0x00;                    // 00 No Shuffle, 0x01 Tracks 0x02 Albums
+    uint32_t _lastShuffleToggleTimestamp = INVALID_TIMESTAMP; // pioarduino double-toggle gesture (see esPod_conf.h)
+#ifndef ARDUINO
+    // bt-codecs mode-switch gesture state (see MODE_SWITCH_GESTURE_* in
+    // esPod_conf.h) - independent of the pair above, it counts a run of
+    // consecutive toggles rather than pairs.
+    uint32_t _lastModeSwitchToggleTimestamp = INVALID_TIMESTAMP;
+    uint8_t _modeSwitchToggleCount = 0;
+#endif
+
     // FreeRTOS Queues
     QueueHandle_t _cmdQueue;
     QueueHandle_t _txQueue;

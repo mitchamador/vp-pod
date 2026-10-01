@@ -3,6 +3,7 @@
 #include "network.h"
 #ifndef ARDUINO
 #include "esp_heap_caps.h"
+#include "webui.h"
 #endif
 #include <string>
 #ifdef ARDUINO
@@ -212,8 +213,8 @@ void setup()
 	platform::gpio_write(LED_BUILTIN, INVERT_LED_LOGIC(platform::PinLevel::Low));
 #endif
 
-#ifdef RESET_STATE_KEY
-	platform::gpio_configure(RESET_STATE_KEY, platform::PinMode::Input);
+#ifdef SWITCH_MODE_KEY
+	platform::gpio_configure(SWITCH_MODE_KEY, platform::PinMode::Input);
 #endif
 
 #ifdef ENABLE_ACTIVE_DCD
@@ -244,26 +245,40 @@ void setup()
 	initializeStorage();
 
 #ifndef ARDUINO
-	// WiFi/the web UI is bt-codecs-only - see network.h for why (a
-	// Classic BT + WiFi AP coexistence problem specific to pioarduino,
-	// confirmed by testing with this block removed entirely: BT then
-	// connects cleanly every time). Brought up before the Bluetooth
-	// controller starts (not after) so esp_wifi_start() registers with
-	// the coexistence layer first - BT initializing on top of an
-	// already-running WiFi controller is the better-trodden path.
-	ESP_LOGI("HEAP", "free internal before WiFi AP: %u bytes (largest block %u)",
-		(unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-		(unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+	// SWITCH_MODE_KEY (5s hold) or the Shuffle gesture (see L0x04.cpp) can
+	// set this the *previous* boot and force a restart - reset immediately
+	// so a crash or a plain power cycle while in AP mode self-heals back to
+	// normal BT mode next boot, rather than getting stuck.
+	bool bootIntoAp = storage::getBool(SettingsKeys::BootAp, false);
+	if (bootIntoAp) storage::setBool(SettingsKeys::BootAp, false);
 
-	std::string apSsid = resolveApSsid();
-	std::string apPassword = resolveApPassword();
-	network::startAccessPoint(apSsid.c_str(), apPassword.c_str());
+	// Running WiFi/the web UI alongside Bluetooth doesn't work on this
+	// board - not just the earlier boot-time coexistence crash on
+	// pioarduino, but confirmed on bt-codecs too: with both up at once,
+	// audio silently doesn't play and metadata silently isn't received,
+	// no errors logged anywhere. So the two are now mutually exclusive at
+	// the boot level instead of both starting every time (BootAp above).
+	if (bootIntoAp)
+	{
+		ESP_LOGI("SETUP", "BootAp set - starting AP/web-UI mode, Bluetooth stays off this boot");
+
+		ESP_LOGI("HEAP", "free internal before WiFi AP: %u bytes (largest block %u)",
+			(unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+			(unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+
+		std::string apSsid = resolveApSsid();
+		std::string apPassword = resolveApPassword();
+		network::startAccessPoint(apSsid.c_str(), apPassword.c_str());
+		webui::start();
+	}
+	else
 #endif
+	{
+		espod.attachPlaybackSource(btSource);
 
-	espod.attachPlaybackSource(btSource);
-
-	std::string btSinkName = resolveBtSinkName();
-	btSource.begin(btSinkName.c_str());
+		std::string btSinkName = resolveBtSinkName();
+		btSource.begin(btSinkName.c_str());
+	}
 
 #ifdef UART1_RST // Re-enable the UART1 transceiver if available
 	platform::gpio_write(UART1_RST, platform::PinLevel::High);
@@ -276,20 +291,34 @@ void setup()
 void loop()
 {
 
-#ifdef RESET_STATE_KEY
+#ifdef SWITCH_MODE_KEY
 	
+	// bt-codecs: holding SWITCH_MODE_KEY for MODE_SWITCH_HOLD_MS boots into
+	// AP/web-UI mode next reboot. pioarduino: same key, unchanged old
+	// behavior (forget the last BT connection after 10s) - it has no web UI
+	// to move "forget connection" into, so this stays here for that target.
 	static uint32_t start_key_pressed = 0;
-	static bool clean_last_connection;
+	static bool key_action_done;
 	
-	if (platform::gpio_read(RESET_STATE_KEY) == platform::PinLevel::Low)
+	if (platform::gpio_read(SWITCH_MODE_KEY) == platform::PinLevel::Low)
 	{
 		if (start_key_pressed != 0) {
-			if (!clean_last_connection && platform::time_now_ms() - start_key_pressed > 10000)
+#ifndef ARDUINO
+			if (!key_action_done && platform::time_now_ms() - start_key_pressed > MODE_SWITCH_HOLD_MS)
+			{
+				ESP_LOGI("MAIN", "SWITCH_MODE_KEY held - rebooting into AP/web-UI mode");
+				key_action_done = true;
+				storage::setBool(SettingsKeys::BootAp, true);
+				platform::system_restart();
+			}
+#else
+			if (!key_action_done && platform::time_now_ms() - start_key_pressed > 10000)
 			{
 				ESP_LOGI("MAIN", "Clean last connection");
 				espod.forgetBtConnection();
-				clean_last_connection = true;
+				key_action_done = true;
 			}
+#endif
 		}
 		else
 		{
@@ -299,7 +328,7 @@ void loop()
 	else
 	{
 		start_key_pressed = 0;
-		clean_last_connection = false;
+		key_action_done = false;
 	}
 #endif
 

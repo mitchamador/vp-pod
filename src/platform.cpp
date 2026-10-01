@@ -16,6 +16,7 @@
 #if !(defined(ARDUINO) && !defined(USE_ESP_IDF_GPIO))
 #include "driver/gpio.h"
 #endif
+#include "rtc_wdt.h"
 
 namespace platform
 {
@@ -82,4 +83,19 @@ namespace platform
     }
 
 #endif
+
+    // Same implementation for both frameworks - this is a hardware/RTC
+    // register fix (see platform.h), not a framework difference, so
+    // there's no ARDUINO branch here.
+    void system_restart()
+    {
+        rtc_wdt_protect_off();
+        rtc_wdt_disable();
+        rtc_wdt_set_stage(RTC_WDT_STAGE0, RTC_WDT_STAGE_ACTION_RESET_SYSTEM);
+        rtc_wdt_set_time(RTC_WDT_STAGE0, 100);
+        rtc_wdt_enable();
+        rtc_wdt_protect_on();
+
+        while (true) delay_ms(10); // wait for the watchdog to fire
+    }
 }

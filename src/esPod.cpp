@@ -1206,6 +1206,56 @@ void esPod::loadSettingsFromStorage()
     ESP_LOGI(IPOD_TAG, "Loaded settings: translitTrackTitle=%d", _translitTrackTitle);
 }
 
+void esPod::setShuffle(byte newStatus)
+{
+    if (newStatus != shuffleStatus)
+    {
+        uint32_t now = platform::time_now_ms();
+#ifndef ARDUINO
+        // Mode-switch gesture (bt-codecs only, see esPod_conf.h):
+        // MODE_SWITCH_GESTURE_TOGGLE_COUNT rapid toggles in a row (gap
+        // between consecutive toggles, not time-since-first-of-a-pair
+        // like the pioarduino gesture below) boots into AP/web-UI mode.
+        // Fires at most once per gesture - not on every 2nd toggle like
+        // the old shuffleSwitch() gesture did - since there is nothing
+        // else listening on the way to the threshold.
+        if (_lastModeSwitchToggleTimestamp != INVALID_TIMESTAMP &&
+            (now - _lastModeSwitchToggleTimestamp) < MODE_SWITCH_GESTURE_WINDOW_MS)
+        {
+            _modeSwitchToggleCount++;
+        }
+        else
+        {
+            _modeSwitchToggleCount = 1;
+        }
+        _lastModeSwitchToggleTimestamp = now;
+
+        if (_modeSwitchToggleCount >= MODE_SWITCH_GESTURE_TOGGLE_COUNT)
+        {
+            ESP_LOGI(IPOD_TAG, "Shuffle gesture: rebooting into AP/web-UI mode");
+            _modeSwitchToggleCount = 0;
+            storage::setBool(SettingsKeys::BootAp, true);
+            platform::system_restart();
+        }
+#else
+        // Hidden gesture: toggling Shuffle twice within
+        // SHUFFLE_TOGGLE_WINDOW_MS calls shuffleSwitch().
+        if (_lastShuffleToggleTimestamp != INVALID_TIMESTAMP &&
+            (now - _lastShuffleToggleTimestamp) < SHUFFLE_TOGGLE_WINDOW_MS)
+        {
+            shuffleSwitch();
+            _lastShuffleToggleTimestamp = INVALID_TIMESTAMP; // consume - needs a fresh pair to trigger again
+        }
+        else
+        {
+            _lastShuffleToggleTimestamp = now;
+        }
+#endif
+    }
+
+    shuffleStatus = newStatus;
+}
+
 void esPod::shuffleSwitch()
 {
     cycleSeekMode();
