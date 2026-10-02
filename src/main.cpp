@@ -3,6 +3,7 @@
 #include "network.h"
 #ifndef ARDUINO
 #include "esp_heap_caps.h"
+#include "esp_ota_ops.h"
 #include "webui.h"
 #include "btbonds.h"
 #endif
@@ -283,7 +284,7 @@ void setup()
 			(unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
 			(unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 
-		webui::start();
+		webui::start(apPassword.c_str());
 	}
 	else
 #endif
@@ -343,6 +344,23 @@ void loop()
 	{
 		start_key_pressed = 0;
 		key_action_done = false;
+	}
+#endif
+
+#ifndef ARDUINO
+	// An image that was just flashed over OTA boots as "pending verify" (app
+	// rollback is enabled) and the bootloader reverts it on the next reset
+	// unless we confirm it here. Doing it after APP_VALIDATE_AFTER_MS of
+	// uptime rather than at the top of setup() means an image that crashes
+	// during init or shortly after never confirms itself and gets rolled
+	// back. A no-op (error, ignored) for a serial-flashed image, which has
+	// no pending state.
+	static bool appValidated = false;
+	if (!appValidated && platform::time_now_ms() > APP_VALIDATE_AFTER_MS)
+	{
+		appValidated = true;
+		esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
+		ESP_LOGI("MAIN", "app marked valid: %s", esp_err_to_name(err));
 	}
 #endif
 

@@ -105,6 +105,23 @@
 #ifndef AP_PASSWORD_DEFAULT
 #define AP_PASSWORD_DEFAULT "PASSW0RD"
 #endif
+// bt-codecs only. AP/web-UI mode leaves by itself (restart into normal BT
+// mode) after this many seconds without any HTTP request - so a unit left
+// in AP mode in the car doesn't stay there until the next manual reboot.
+// The page pings the device while it's open and visible, so a phone that's
+// still looking at the page keeps it alive. 0 disables the timeout. Never
+// fires during a firmware upload.
+#ifndef AP_IDLE_TIMEOUT_S
+#define AP_IDLE_TIMEOUT_S 600
+#endif
+// bt-codecs only. App rollback is enabled (sdkconfig.defaults): a freshly
+// OTA-flashed image boots as "pending verify" and is rolled back by the
+// bootloader on the next reset unless the app marks itself valid. This is
+// how long it has to run (uptime) before it does - long enough to prove it
+// got through setup() and is not crash-looping.
+#ifndef APP_VALIDATE_AFTER_MS
+#define APP_VALIDATE_AFTER_MS 10000
+#endif
 
 // Serial settings
 #ifndef MAX_PACKET_SIZE
@@ -210,4 +227,4 @@
 #define FORCED_TRACK_CHANGE_TIMEOUT 1500
 #endif
 
-#endif
+#endif

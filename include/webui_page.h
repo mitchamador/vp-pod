@@ -30,13 +30,16 @@ button:hover { opacity: 0.9; }
 .muted { color: #9a9aa6; font-size: 0.8rem; word-break: break-all; }
 .device { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
 .device:last-child { border-bottom: none; }
+progress { width: 100%; height: 14px; margin-top: 12px; accent-color: var(--accent); }
+input[type="file"] { width: 100%; color: var(--text-color); font-size: 0.9rem; }
+button:disabled { opacity: 0.4; cursor: not-allowed; }
 .device button { width: auto; margin: 0; padding: 6px 14px; font-size: 0.9rem; background-color: #ef4444; color: #fff; flex-shrink: 0; }
 </style>
 </head>
 <body>
 <div class="container">
 <h1>vp-pod</h1>
-<p>Web UI is up. Firmware update will appear here.</p>
+<p id="version" class="muted" style="text-align:center"></p>
 
 <h2>Paired devices</h2>
 <div id="devices-list">Loading...</div>
@@ -46,6 +49,13 @@ button:hover { opacity: 0.9; }
 <form id="settings-form"></form>
 <button id="save-settings" type="button">Save settings</button>
 <p id="settings-status"></p>
+
+<h2>Firmware update</h2>
+<p id="ota-note" class="muted"></p>
+<input type="file" id="ota-file" accept=".bin" disabled>
+<button id="ota-upload" type="button" disabled>Upload firmware</button>
+<progress id="ota-progress" value="0" max="100" style="display:none"></progress>
+<p id="ota-status"></p>
 
 <button id="restart">Restart to normal mode</button>
 <p id="restart-status"></p>
@@ -164,8 +174,87 @@ document.getElementById('restart').addEventListener('click', function () {
   document.getElementById('restart-status').textContent = 'Restarting...';
 });
 
+let otaSlotSize = 0;
+let otaBusy = false;
+
+async function loadInfo() {
+  try {
+    const res = await fetch('/api/info');
+    const info = await res.json();
+    otaSlotSize = info.slot_size || 0;
+    if (info.version) document.getElementById('version').textContent = info.version;
+    const note = document.getElementById('ota-note');
+    if (info.ota) {
+      note.textContent = 'Choose the firmware .bin built for this device. The device restarts into normal mode when done.';
+    } else {
+      note.textContent = 'Disabled while the AP password is the default (or empty / shorter than 8 characters). Set your own password in Settings, save, restart, and enter AP mode again.';
+    }
+    document.getElementById('ota-file').disabled = !info.ota;
+    document.getElementById('ota-upload').disabled = !info.ota;
+  } catch (e) {
+    document.getElementById('ota-note').textContent = 'Could not read device info.';
+  }
+}
+
+document.getElementById('ota-upload').addEventListener('click', function () {
+  const file = document.getElementById('ota-file').files[0];
+  const status = document.getElementById('ota-status');
+  if (!file) { status.textContent = 'Choose a file first.'; return; }
+  if (otaSlotSize && file.size > otaSlotSize) {
+    status.textContent = 'File is too large for the firmware slot (' + file.size + ' > ' + otaSlotSize + ' bytes).';
+    return;
+  }
+  if (!confirm('Flash ' + file.name + ' (' + file.size + ' bytes)? Do not power off the device during the update.')) return;
+
+  const bar = document.getElementById('ota-progress');
+  const btn = document.getElementById('ota-upload');
+  bar.style.display = 'block';
+  bar.value = 0;
+  btn.disabled = true;
+  document.getElementById('ota-file').disabled = true;
+  otaBusy = true;
+  status.textContent = 'Uploading...';
+
+  function finish(msg, ok) {
+    otaBusy = false;
+    status.textContent = msg;
+    if (!ok) {
+      bar.style.display = 'none';
+      btn.disabled = false;
+      document.getElementById('ota-file').disabled = false;
+    }
+  }
+
+  // XMLHttpRequest rather than fetch(): fetch() has no upload progress.
+  // The file goes as the raw request body, not multipart.
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/ota');
+  xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+  xhr.upload.onprogress = function (e) {
+    if (e.lengthComputable) {
+      bar.value = Math.round(e.loaded * 100 / e.total);
+      status.textContent = 'Uploading... ' + bar.value + '%';
+    }
+  };
+  xhr.upload.onload = function () { status.textContent = 'Verifying...'; };
+  xhr.onload = function () {
+    if (xhr.status === 200) finish('Update installed. The device is restarting - reconnect to its normal mode.', true);
+    else finish('Update failed: ' + (xhr.responseText || xhr.status), false);
+  };
+  xhr.onerror = function () { finish('Update failed: connection lost.', false); };
+  xhr.send(file);
+});
+
+// While the page is open and visible, ping the device so its AP idle
+// timeout doesn't fire under someone who is still using it. A phone that
+// walked away / locked its screen stops pinging, which is the point.
+setInterval(function () {
+  if (document.visibilityState === 'visible' && !otaBusy) fetch('/api/info').catch(function () {});
+}, 30000);
+
 loadSettings();
 loadDevices();
+loadInfo();
 </script>
 </body>
 </html>
