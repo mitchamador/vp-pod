@@ -27,12 +27,20 @@ input[type="checkbox"]::before { content: ""; position: absolute; left: 5px; top
 input[type="checkbox"]:checked::before { transform: rotate(45deg) scale(1); }
 button { width: 100%; padding: 12px; background-color: var(--accent); border: none; border-radius: 6px; color: #0f172a; font-weight: 600; font-size: 1rem; cursor: pointer; margin-top: 8px; transition: opacity 0.2s; }
 button:hover { opacity: 0.9; }
+.muted { color: #9a9aa6; font-size: 0.8rem; word-break: break-all; }
+.device { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.device:last-child { border-bottom: none; }
+.device button { width: auto; margin: 0; padding: 6px 14px; font-size: 0.9rem; background-color: #ef4444; color: #fff; flex-shrink: 0; }
 </style>
 </head>
 <body>
 <div class="container">
 <h1>vp-pod</h1>
-<p>Web UI is up. Devices and firmware update will appear here.</p>
+<p>Web UI is up. Firmware update will appear here.</p>
+
+<h2>Paired devices</h2>
+<div id="devices-list">Loading...</div>
+<p id="devices-status"></p>
 
 <h2>Settings</h2>
 <form id="settings-form"></form>
@@ -74,6 +82,64 @@ async function loadSettings() {
   }
 }
 
+function renderDevices(devices) {
+  const list = document.getElementById('devices-list');
+  list.textContent = '';
+  if (devices.length === 0) {
+    list.textContent = 'No paired devices.';
+    return;
+  }
+  devices.forEach(function (d) {
+    const row = document.createElement('div');
+    row.className = 'device';
+    const info = document.createElement('div');
+    // textContent, never innerHTML: the name comes from the remote
+    // device and is not trusted.
+    const name = document.createElement('div');
+    name.textContent = d.name || '(unknown device)';
+    const mac = document.createElement('div');
+    mac.className = 'muted';
+    mac.textContent = d.mac;
+    info.appendChild(name);
+    info.appendChild(mac);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = 'Forget';
+    btn.addEventListener('click', function () { forgetDevice(d); });
+    row.appendChild(info);
+    row.appendChild(btn);
+    list.appendChild(row);
+  });
+}
+
+async function loadDevices() {
+  try {
+    const res = await fetch('/api/devices');
+    if (!res.ok) throw new Error(res.status);
+    renderDevices(await res.json());
+  } catch (e) {
+    document.getElementById('devices-list').textContent = 'Bluetooth unavailable.';
+  }
+}
+
+async function forgetDevice(d) {
+  if (!confirm('Forget ' + (d.name || d.mac) + '?')) return;
+  const status = document.getElementById('devices-status');
+  status.textContent = '';
+  try {
+    const res = await fetch('/api/forget', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mac: d.mac })
+    });
+    if (!res.ok) throw new Error(res.status);
+    renderDevices(await res.json());
+  } catch (e) {
+    status.textContent = 'Could not forget the device.';
+    loadDevices();
+  }
+}
+
 document.getElementById('save-settings').addEventListener('click', async function () {
   const form = document.getElementById('settings-form');
   const payload = {};
@@ -99,7 +165,8 @@ document.getElementById('restart').addEventListener('click', function () {
 });
 
 loadSettings();
+loadDevices();
 </script>
 </body>
 </html>
-)HTML";
+)HTML";

@@ -2,6 +2,7 @@
 
 #ifndef ARDUINO
 #include "webui_page.h"
+#include "btbonds.h"
 #include "esPod.h" // SeekMode enum + (via esPod_conf.h) the *_DEFAULT constants used below
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -9,6 +10,7 @@
 #include "freertos/task.h"
 #include "cJSON.h"
 #include <string>
+#include <vector>
 
 namespace webui
 {
@@ -18,6 +20,35 @@ namespace webui
     {
         httpd_resp_set_type(req, "text/html");
         return httpd_resp_send(req, WEBUI_PAGE, HTTPD_RESP_USE_STRLEN);
+    }
+
+    // Reads a whole (small) request body into `body`. On failure it has
+    // already sent the error response - the caller just returns ESP_FAIL.
+    // An empty body (content_len == 0) is success with `body` empty.
+    static bool readBody(httpd_req_t *req, size_t maxLen, std::string &body)
+    {
+        // Generous but bounded - these are short strings/numbers/bools,
+        // never a file; reject anything that looks like the wrong kind
+        // of request rather than trying to buffer it.
+        if (req->content_len > maxLen)
+        {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body too large");
+            return false;
+        }
+
+        body.assign(req->content_len, '\0');
+        size_t received = 0;
+        while (received < body.size())
+        {
+            int r = httpd_req_recv(req, &body[received], body.size() - received);
+            if (r <= 0)
+            {
+                httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "read failed");
+                return false;
+            }
+            received += r;
+        }
+        return true;
     }
 
     // BootAp was already reset to false at the start of this (AP-mode)
@@ -84,30 +115,11 @@ namespace webui
 
     static esp_err_t postSettingsHandler(httpd_req_t *req)
     {
-        // Generous but bounded - these are short strings/numbers/bools,
-        // never a file; reject anything that looks like the wrong kind
-        // of request rather than trying to buffer it.
-        if (req->content_len > 4096)
-        {
-            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body too large");
-            return ESP_FAIL;
-        }
+        std::string body;
+        if (!readBody(req, 4096, body)) return ESP_FAIL;
 
-        if (req->content_len > 0)
+        if (!body.empty())
         {
-            std::string body(req->content_len, '\0');
-            size_t received = 0;
-            while (received < body.size())
-            {
-                int r = httpd_req_recv(req, &body[received], body.size() - received);
-                if (r <= 0)
-                {
-                    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "read failed");
-                    return ESP_FAIL;
-                }
-                received += r;
-            }
-
             cJSON *root = cJSON_ParseWithLength(body.c_str(), body.size());
             if (!root)
             {
@@ -165,6 +177,83 @@ namespace webui
         return getSettingsHandler(req);
     }
 
+    // Same JSON shape for GET /api/devices and the POST /api/forget
+    // response: [{"mac": "AA:BB:...", "name": "..."}, ...]. The bond table
+    // is the source of truth (see btbonds.h); "name" is "" when the peer's
+    // name was never resolved.
+    static esp_err_t sendDevicesJson(httpd_req_t *req)
+    {
+        std::vector<btbonds::Device> devices;
+        if (!btbonds::list(devices))
+        {
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "bluetooth unavailable");
+            return ESP_FAIL;
+        }
+
+        cJSON *arr = cJSON_CreateArray();
+        for (const auto &d : devices)
+        {
+            cJSON *obj = cJSON_CreateObject();
+            cJSON_AddStringToObject(obj, "mac", d.mac.c_str());
+            cJSON_AddStringToObject(obj, "name", d.name.c_str());
+            cJSON_AddItemToArray(arr, obj);
+        }
+
+        char *json = cJSON_PrintUnformatted(arr);
+        cJSON_Delete(arr);
+        if (!json)
+        {
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
+            return ESP_FAIL;
+        }
+        httpd_resp_set_type(req, "application/json");
+        esp_err_t err = httpd_resp_sendstr(req, json);
+        cJSON_free(json);
+        return err;
+    }
+
+    static esp_err_t getDevicesHandler(httpd_req_t *req)
+    {
+        return sendDevicesJson(req);
+    }
+
+    // Body: {"mac": "AA:BB:CC:DD:EE:FF"}. Responds with the updated list.
+    static esp_err_t postForgetHandler(httpd_req_t *req)
+    {
+        std::string body;
+        if (!readBody(req, 256, body)) return ESP_FAIL;
+
+        cJSON *root = cJSON_ParseWithLength(body.c_str(), body.size());
+        if (!root)
+        {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid JSON");
+            return ESP_FAIL;
+        }
+        cJSON *mac = cJSON_GetObjectItemCaseSensitive(root, "mac");
+        if (!cJSON_IsString(mac))
+        {
+            cJSON_Delete(root);
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "missing \"mac\"");
+            return ESP_FAIL;
+        }
+
+        esp_err_t err = btbonds::forget(mac->valuestring);
+        cJSON_Delete(root);
+
+        if (err == ESP_ERR_INVALID_ARG)
+        {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid MAC");
+            return ESP_FAIL;
+        }
+        if (err != ESP_OK)
+        {
+            ESP_LOGW(TAG, "forget failed: %s", esp_err_to_name(err));
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "forget failed");
+            return ESP_FAIL;
+        }
+        return sendDevicesJson(req);
+    }
+
     void start()
     {
         httpd_config_t config = HTTPD_DEFAULT_CONFIG();
@@ -172,10 +261,10 @@ namespace webui
         // is enough and saves heap next to the Bluetooth stack.
         config.max_open_sockets = 3;
         config.lru_purge_enable = true;
-        // Default is 8; we're at 4 now (/, /api/restart, GET+POST
-        // /api/settings) - bump this when /api/devices, /api/forget and
-        // /api/ota land in later steps, or new registrations will
-        // silently fail past the limit.
+        // Default is 8; we're at 6 now (/, /api/restart, GET+POST
+        // /api/settings, GET /api/devices, POST /api/forget) - /api/ota
+        // makes 7. Bump this before adding anything past 8, or new
+        // registrations will silently fail past the limit.
         config.max_uri_handlers = 8;
 
         httpd_handle_t server = nullptr;
@@ -214,7 +303,21 @@ namespace webui
         err = httpd_register_uri_handler(server, &postSettings);
         if (err != ESP_OK) ESP_LOGE(TAG, "register POST /api/settings failed: %s", esp_err_to_name(err));
 
+        httpd_uri_t getDevices = {};
+        getDevices.uri = "/api/devices";
+        getDevices.method = HTTP_GET;
+        getDevices.handler = getDevicesHandler;
+        err = httpd_register_uri_handler(server, &getDevices);
+        if (err != ESP_OK) ESP_LOGE(TAG, "register GET /api/devices failed: %s", esp_err_to_name(err));
+
+        httpd_uri_t postForget = {};
+        postForget.uri = "/api/forget";
+        postForget.method = HTTP_POST;
+        postForget.handler = postForgetHandler;
+        err = httpd_register_uri_handler(server, &postForget);
+        if (err != ESP_OK) ESP_LOGE(TAG, "register POST /api/forget failed: %s", esp_err_to_name(err));
+
         ESP_LOGI(TAG, "HTTP server started");
     }
 }
-#endif
+#endif

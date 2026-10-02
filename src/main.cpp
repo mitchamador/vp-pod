@@ -4,6 +4,7 @@
 #ifndef ARDUINO
 #include "esp_heap_caps.h"
 #include "webui.h"
+#include "btbonds.h"
 #endif
 #include <string>
 #ifdef ARDUINO
@@ -269,6 +270,19 @@ void setup()
 		std::string apSsid = resolveApSsid();
 		std::string apPassword = resolveApPassword();
 		network::startAccessPoint(apSsid.c_str(), apPassword.c_str());
+
+		// Minimal idle BT stack (controller + Bluedroid only - no A2DP, not
+		// connectable/discoverable) so the web UI can read/clear the bond
+		// table. Brought up after the AP, same order that's confirmed to boot
+		// cleanly on bt-codecs. Failure is non-fatal: /api/devices just
+		// reports "unavailable" and everything else keeps working.
+		if (!btbonds::init())
+			ESP_LOGW("SETUP", "minimal BT stack failed - device list unavailable this boot");
+
+		ESP_LOGI("HEAP", "free internal after minimal BT: %u bytes (largest block %u)",
+			(unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+			(unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+
 		webui::start();
 	}
 	else
@@ -455,4 +469,4 @@ std::string resolveApPassword()
 }
 #endif
 
-#pragma endregion
+#pragma endregion
