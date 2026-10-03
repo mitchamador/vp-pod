@@ -19,35 +19,24 @@
 // #define USE_ESP_IDF_GPIO
 
 // Seek mode is now a runtime flag (esPod::_seekMode, SeekMode enum in
-// esPod.h), not a build-time #define - see SHUFFLE_TOGGLE_WINDOW_MS below
-// for how it's cycled in the field.
+// esPod.h), not a build-time #define - it's changed from the web UI
+// (AP mode, see below).
 #ifndef SEEK_MODE_DEFAULT
 #define SEEK_MODE_DEFAULT SeekMode::FastForwardRewindPressHoldRelease
 #endif
-// Toggling Shuffle twice within this window (off->on->off or on->off->on)
-// calls shuffleSwitch(). pioarduino only - on bt-codecs the same SetShuffle
-// handler instead runs the MODE_SWITCH_GESTURE_* logic below (see
-// L0x04.cpp): the two targets no longer share a Shuffle gesture, since
-// bt-codecs' old cycle-SeekMode behavior is being replaced by a web UI
-// setting, and pioarduino has no web UI to move it into.
-#ifndef SHUFFLE_TOGGLE_WINDOW_MS
-#define SHUFFLE_TOGGLE_WINDOW_MS 3000
-#endif
-// bt-codecs only. MODE_SWITCH_GESTURE_TOGGLE_COUNT rapid Shuffle toggles
-// (on/off/on/off by default - 4) within MODE_SWITCH_GESTURE_WINDOW_MS of
-// each other boots into AP/web-UI mode on the next reboot (SettingsKeys::
-// BootAp) - for hardware with no SWITCH_MODE_KEY wired (see below), e.g.
-// the car-installed esp32-d1-mini.
+// MODE_SWITCH_GESTURE_TOGGLE_COUNT rapid Shuffle toggles (on/off/on/off by
+// default - 4) within MODE_SWITCH_GESTURE_WINDOW_MS of each other boot into
+// AP/web-UI mode on the next reboot (SettingsKeys::BootAp) - for hardware
+// with no SWITCH_MODE_KEY wired (see below), e.g. the car-installed
+// esp32-d1-mini. Same on pioarduino and bt-codecs.
 #ifndef MODE_SWITCH_GESTURE_WINDOW_MS
 #define MODE_SWITCH_GESTURE_WINDOW_MS 3000
 #endif
 #ifndef MODE_SWITCH_GESTURE_TOGGLE_COUNT
 #define MODE_SWITCH_GESTURE_TOGGLE_COUNT 4
 #endif
-// bt-codecs only. How long SWITCH_MODE_KEY (main.cpp, formerly
-// RESET_STATE_KEY) must be held to boot into AP/web-UI mode. pioarduino
-// keeps the old 10s-hold forgetBtConnection() behavior on the same key,
-// unchanged, since it has no web UI to move "forget connection" into.
+// How long SWITCH_MODE_KEY (main.cpp, formerly RESET_STATE_KEY) must be
+// held to boot into AP/web-UI mode.
 #ifndef MODE_SWITCH_HOLD_MS
 #define MODE_SWITCH_HOLD_MS 5000
 #endif
@@ -105,7 +94,7 @@
 #ifndef AP_PASSWORD_DEFAULT
 #define AP_PASSWORD_DEFAULT "PASSW0RD"
 #endif
-// bt-codecs only. AP/web-UI mode leaves by itself (restart into normal BT
+// AP/web-UI mode leaves by itself (restart into normal BT
 // mode) after this many seconds without any HTTP request - so a unit left
 // in AP mode in the car doesn't stay there until the next manual reboot.
 // The page pings the device while it's open and visible, so a phone that's
@@ -114,7 +103,8 @@
 #ifndef AP_IDLE_TIMEOUT_S
 #define AP_IDLE_TIMEOUT_S 600
 #endif
-// bt-codecs only. App rollback is enabled (sdkconfig.defaults): a freshly
+// App rollback is enabled (sdkconfig.defaults on bt-codecs; the Arduino
+// libs on pioarduino, see verifyRollbackLater() in main.cpp): a freshly
 // OTA-flashed image boots as "pending verify" and is rolled back by the
 // bootloader on the next reset unless the app marks itself valid. This is
 // how long it has to run (uptime) before it does - long enough to prove it

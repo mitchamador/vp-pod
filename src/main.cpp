@@ -1,12 +1,10 @@
 #include "esPod.h"
 #include "esp_mac.h"
 #include "network.h"
-#ifndef ARDUINO
 #include "esp_heap_caps.h"
 #include "esp_ota_ops.h"
 #include "webui.h"
 #include "btbonds.h"
-#endif
 #include <string>
 #ifdef ARDUINO
 #include "AudioTools.h"
@@ -168,10 +166,8 @@ void initializeSerial();
 void initializeAudioOutput();
 void initializeStorage();
 std::string resolveBtSinkName();
-#ifndef ARDUINO
 std::string resolveApSsid();
 std::string resolveApPassword();
-#endif
 #pragma endregion
 
 #ifndef ARDUINO
@@ -199,6 +195,18 @@ extern "C" void app_main() {
         NULL,
         1
     );
+}
+#endif
+
+#ifdef ARDUINO
+// The Arduino core's initArduino() confirms a freshly OTA-flashed image
+// (rollback enabled) right away unless this returns true - which would
+// defeat the "must survive APP_VALIDATE_AFTER_MS" check in loop(). The core
+// declares it as a weak C function in esp32-hal-misc.c, hence extern "C".
+// Unused (and harmless) if the core's libs are built without rollback.
+extern "C" bool verifyRollbackLater()
+{
+	return true;
 }
 #endif
 
@@ -246,8 +254,7 @@ void setup()
 
 	initializeStorage();
 
-#ifndef ARDUINO
-	// SWITCH_MODE_KEY (5s hold) or the Shuffle gesture (see L0x04.cpp) can
+	// SWITCH_MODE_KEY (5s hold) or the Shuffle gesture (see esPod::setShuffle) can
 	// set this the *previous* boot and force a restart - reset immediately
 	// so a crash or a plain power cycle while in AP mode self-heals back to
 	// normal BT mode next boot, rather than getting stuck.
@@ -255,11 +262,11 @@ void setup()
 	if (bootIntoAp) storage::setBool(SettingsKeys::BootAp, false);
 
 	// Running WiFi/the web UI alongside Bluetooth doesn't work on this
-	// board - not just the earlier boot-time coexistence crash on
-	// pioarduino, but confirmed on bt-codecs too: with both up at once,
-	// audio silently doesn't play and metadata silently isn't received,
-	// no errors logged anywhere. So the two are now mutually exclusive at
-	// the boot level instead of both starting every time (BootAp above).
+	// board, on either target: on pioarduino connections fail and
+	// Bluedroid eventually crashes, on bt-codecs audio silently doesn't
+	// play and metadata silently isn't received, no errors logged
+	// anywhere. So the two are mutually exclusive at the boot level
+	// instead of both starting every time (BootAp above).
 	if (bootIntoAp)
 	{
 		ESP_LOGI("SETUP", "BootAp set - starting AP/web-UI mode, Bluetooth stays off this boot");
@@ -287,7 +294,6 @@ void setup()
 		webui::start(apPassword.c_str());
 	}
 	else
-#endif
 	{
 		espod.attachPlaybackSource(btSource);
 
@@ -308,17 +314,15 @@ void loop()
 
 #ifdef SWITCH_MODE_KEY
 	
-	// bt-codecs: holding SWITCH_MODE_KEY for MODE_SWITCH_HOLD_MS boots into
-	// AP/web-UI mode next reboot. pioarduino: same key, unchanged old
-	// behavior (forget the last BT connection after 10s) - it has no web UI
-	// to move "forget connection" into, so this stays here for that target.
+	// Holding SWITCH_MODE_KEY for MODE_SWITCH_HOLD_MS boots into AP/web-UI
+	// mode (settings, forgetting paired devices, firmware update). Same on
+	// both targets.
 	static uint32_t start_key_pressed = 0;
 	static bool key_action_done;
 	
 	if (platform::gpio_read(SWITCH_MODE_KEY) == platform::PinLevel::Low)
 	{
 		if (start_key_pressed != 0) {
-#ifndef ARDUINO
 			if (!key_action_done && platform::time_now_ms() - start_key_pressed > MODE_SWITCH_HOLD_MS)
 			{
 				ESP_LOGI("MAIN", "SWITCH_MODE_KEY held - rebooting into AP/web-UI mode");
@@ -326,14 +330,6 @@ void loop()
 				storage::setBool(SettingsKeys::BootAp, true);
 				platform::system_restart();
 			}
-#else
-			if (!key_action_done && platform::time_now_ms() - start_key_pressed > 10000)
-			{
-				ESP_LOGI("MAIN", "Clean last connection");
-				espod.forgetBtConnection();
-				key_action_done = true;
-			}
-#endif
 		}
 		else
 		{
@@ -347,7 +343,6 @@ void loop()
 	}
 #endif
 
-#ifndef ARDUINO
 	// An image that was just flashed over OTA boots as "pending verify" (app
 	// rollback is enabled) and the bootloader reverts it on the next reset
 	// unless we confirm it here. Doing it after APP_VALIDATE_AFTER_MS of
@@ -362,7 +357,6 @@ void loop()
 		esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
 		ESP_LOGI("MAIN", "app marked valid: %s", esp_err_to_name(err));
 	}
-#endif
 
 #ifdef LED_BUILTIN
   	platform::gpio_write(LED_BUILTIN, INVERT_LED_LOGIC(espod.isDisabled() ? platform::PinLevel::Low : platform::PinLevel::High));
@@ -458,7 +452,6 @@ std::string resolveBtSinkName()
 /// present, else AP_SSID_PREFIX + the same MAC suffix used for the
 /// Bluetooth sink name (not required to match it - both are recomputed
 /// independently from the same deterministic MAC), persisted on first use.
-#ifndef ARDUINO
 std::string resolveApSsid()
 {
 	std::string stored = storage::getString(SettingsKeys::ApSsid, "");
@@ -485,6 +478,5 @@ std::string resolveApPassword()
 	storage::setString(SettingsKeys::ApPassword, AP_PASSWORD_DEFAULT);
 	return AP_PASSWORD_DEFAULT;
 }
-#endif
 
-#pragma endregion
+#pragma endregion

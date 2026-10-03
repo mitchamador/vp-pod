@@ -130,10 +130,10 @@ public:
     bool _usePeerName = USE_PEER_NAME_DEFAULT;
     const char *_peer_name = nullptr;
 
-    // Runtime seek mode (see SEEK_MODE_DEFAULT/SHUFFLE_TOGGLE_WINDOW_MS
-    // in esPod_conf.h) - the hidden double-shuffle-toggle gesture that
-    // flips it, and shuffleStatus itself, are now private (see below) -
-    // setShuffle() is the only way in from outside esPod.
+    // Runtime seek mode (see SEEK_MODE_DEFAULT in esPod_conf.h) - changed
+    // from the web UI. shuffleStatus and the mode-switch gesture state are
+    // private (see below) - setShuffle() is the only way in from outside
+    // esPod.
     SeekMode _seekMode = SEEK_MODE_DEFAULT;
 
     uint16_t _pbCmdTickCount = 0;
@@ -159,14 +159,10 @@ public:
 
     /// @brief Applies an incoming Lingo SetShuffle command: updates
     /// shuffleStatus and runs the gesture detection that used to live in
-    /// L0x04 (double-toggle shuffleSwitch() on pioarduino / N-toggle
-    /// AP-mode-entry on bt-codecs, see esPod.cpp) - moved here so
+    /// L0x04 (the N-toggle AP-mode-entry gesture, see esPod.cpp) - moved here so
     /// shuffleStatus and the gesture-tracking members can be private;
     /// nothing outside esPod needs them directly.
     void setShuffle(byte newStatus);
-
-    /// @brief double-shuffle gesture
-    void shuffleSwitch();
 
     /// @brief Sets and persists the seek mode - use this instead of writing
     /// _seekMode directly, so every place that changes it doesn't need to
@@ -174,23 +170,19 @@ public:
     void setSeekMode(SeekMode mode);
 
     /// @brief Advances to the next SeekMode (wrapping around), persisting
-    /// the result via setSeekMode(). Currently wired to the hidden
-    /// double-shuffle gesture in L0x04, but public and self-contained so a
-    /// future settings UI (or anything else) can call it directly too.
+    /// the result via setSeekMode(). Nothing in the firmware calls it any
+    /// more (the seek mode is a web UI setting now), but it stays public and
+    /// self-contained for anything that wants it.
     void cycleSeekMode();
 
 private:
     // shuffleStatus and the gesture-tracking state below are only ever
     // touched through setShuffle() now - see its declaration above.
     byte shuffleStatus = 0x00;                    // 00 No Shuffle, 0x01 Tracks 0x02 Albums
-    uint32_t _lastShuffleToggleTimestamp = INVALID_TIMESTAMP; // pioarduino double-toggle gesture (see esPod_conf.h)
-#ifndef ARDUINO
-    // bt-codecs mode-switch gesture state (see MODE_SWITCH_GESTURE_* in
-    // esPod_conf.h) - independent of the pair above, it counts a run of
-    // consecutive toggles rather than pairs.
+    // Mode-switch gesture state (see MODE_SWITCH_GESTURE_* in esPod_conf.h):
+    // counts a run of consecutive toggles.
     uint32_t _lastModeSwitchToggleTimestamp = INVALID_TIMESTAMP;
     uint8_t _modeSwitchToggleCount = 0;
-#endif
 
     // FreeRTOS Queues
     QueueHandle_t _cmdQueue;
@@ -319,4 +311,4 @@ public:
 
     void scheduleNotification(TimerCallbackMessage *msg, uint32_t delay);
     void firePbCmdTimer(uint8_t pbCmd);
- };
+ };

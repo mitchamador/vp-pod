@@ -1,9 +1,8 @@
 #pragma once
 
 /// @brief Embedded web UI served over the WiFi AP (settings, bonded
-/// devices, OTA). bt-codecs only, same as network::startAccessPoint() -
-/// see network.h for why.
-#ifndef ARDUINO
+/// devices, OTA). Runs on both targets, in AP/web-UI boot mode only -
+/// see network.h.
 namespace webui
 {
     /// @brief Starts esp_http_server and registers the UI's handlers.
@@ -18,4 +17,3 @@ namespace webui
     /// startAccessPoint() ran an open network).
     void start(const char *apPassword);
 }
-#endif

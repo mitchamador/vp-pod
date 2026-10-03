@@ -1,6 +1,5 @@
 #include "webui.h"
 
-#ifndef ARDUINO
 #include "webui_page.h"
 #include "btbonds.h"
 #include "esPod.h" // SeekMode enum + (via esPod_conf.h) the *_DEFAULT constants used below
@@ -426,9 +425,10 @@ namespace webui
         }
 
         // Refuse an image built for another firmware/framework (the
-        // pioarduino env builds under a different project name): it would
-        // boot as "pending verify" here and never confirm itself, so the
-        // bootloader would roll it back on the next reset.
+        // bt-codecs and pioarduino envs build under different project
+        // names): not necessarily broken, but not what was meant to be
+        // flashed through this page either - switching environments is a
+        // serial-flash job.
         esp_app_desc_t newDesc, curDesc;
         if (esp_ota_get_partition_description(part, &newDesc) != ESP_OK ||
             esp_ota_get_partition_description(esp_ota_get_running_partition(), &curDesc) != ESP_OK)
@@ -569,4 +569,3 @@ namespace webui
         ESP_LOGI(TAG, "HTTP server started");
     }
 }
-#endif

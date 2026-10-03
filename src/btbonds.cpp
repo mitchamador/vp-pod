@@ -1,6 +1,5 @@
 #include "btbonds.h"
 
-#ifndef ARDUINO
 #include "esp_bt.h"
 #include "esp_bt_main.h"
 #include "esp_gap_bt_api.h"
@@ -16,11 +15,19 @@ namespace btbonds
 {
     static const char *TAG = "BTBONDS";
 
-    // Same namespace/keys the A2DP backends use (see
-    // IBluetoothPlaybackSource::_macToKey and NativeA2DPSink::
-    // clean_last_connection()) - this is a third copy of the pn_* key
-    // format; fold the three into one helper when convenient.
+    // pn_* name cache: same namespace/keys the A2DP backends use on both
+    // targets (IBluetoothPlaybackSource::_macToKey). This is another copy
+    // of the key format - fold them into one helper when convenient.
     static const char *NVS_NS = "a2dp";
+#ifdef ARDUINO
+    // pioarduino: the "last connection" blob is owned by the ESP32-A2DP
+    // library (BluetoothA2DPCommon::write_address) and lives in its own
+    // namespace, unlike NativeA2DPSink's ("a2dp"). Both store the 6-byte
+    // BDA under the key "last_bda".
+    static const char *LAST_BDA_NS = "connected_bda";
+#else
+    static const char *LAST_BDA_NS = "a2dp";
+#endif
     static const char *LAST_BDA_KEY = "last_bda";
 
     static bool s_ready = false;
@@ -203,27 +210,32 @@ namespace btbonds
 
         // App-level state, cleaned up whether or not the bond was still
         // there - this also clears a stale pn_* entry the sweep hadn't
-        // caught yet. Mirrors NativeA2DPSink::clean_last_connection():
-        // without dropping last_bda a forgotten device would still be the
-        // autoreconnect target on the next normal-mode boot.
+        // caught yet.
         nvs_handle_t handle;
         if (nvs_open(NVS_NS, NVS_READWRITE, &handle) == ESP_OK)
         {
             char key[16];
             macToKey(bda, key);
             nvs_erase_key(handle, key); // ESP_ERR_NVS_NOT_FOUND is fine
+            nvs_commit(handle);
+            nvs_close(handle);
+        }
 
+        // Mirrors clean_last_connection() of both backends: without
+        // dropping last_bda a forgotten device would still be the
+        // autoreconnect target on the next normal-mode boot.
+        if (nvs_open(LAST_BDA_NS, NVS_READWRITE, &handle) == ESP_OK)
+        {
             uint8_t last[ESP_BD_ADDR_LEN];
             size_t len = sizeof(last);
             if (nvs_get_blob(handle, LAST_BDA_KEY, last, &len) == ESP_OK &&
                 len == sizeof(last) && memcmp(last, bda, sizeof(last)) == 0)
             {
                 nvs_erase_key(handle, LAST_BDA_KEY);
+                nvs_commit(handle);
             }
-            nvs_commit(handle);
             nvs_close(handle);
         }
         return result;
     }
 }
-#endif

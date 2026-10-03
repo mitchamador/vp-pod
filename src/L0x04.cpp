@@ -598,9 +598,8 @@ void L0x04::processLingo(esPod *esp, const byte *byteArray, uint32_t len)
 #endif
             {
                 ESP_LOGI(IPOD_TAG, "CMD 0x%04x SetShuffle req: 0x%02x", cmdID, _shuffleRequest);
-                // Also runs the gesture detection (double-toggle
-                // shuffleSwitch() on pioarduino / N-toggle AP-mode-entry
-                // on bt-codecs) - see esPod.cpp.
+                // Also runs the gesture detection (N-toggle AP-mode-entry)
+                // - see esPod.cpp.
                 esp->setShuffle(_shuffleRequest);
                 L0x04::_0x01_iPodAck(esp, iPodAck_OK, cmdID);
             }
@@ -1009,4 +1008,4 @@ void L0x04::_0x3A_ReturnColorDisplayImageLimits(esPod *esp, uint16_t maxImageW, 
     *((uint16_t *)&txPacket[3]) = swap_endian<uint16_t>(maxImageW);
     *((uint16_t *)&txPacket[5]) = swap_endian<uint16_t>(maxImageH);
     esp->_queuePacket(txPacket, sizeof(txPacket));
-}
+}

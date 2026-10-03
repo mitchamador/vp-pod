@@ -2,14 +2,12 @@
 #include "esp_mac.h"
 #include <cstdio>
 
-#ifndef ARDUINO
 #include "esp_wifi.h"
 #include "esp_netif.h"
 #include "esp_event.h"
 #include "esp_coexist.h"
 #include "esp_log.h"
 #include <cstring>
-#endif
 
 namespace network
 {
@@ -22,13 +20,12 @@ namespace network
         return std::string(suffix);
     }
 
-#ifndef ARDUINO
     void startAccessPoint(const char *ssid, const char *password)
     {
         // esp_netif_init()/esp_event_loop_create_default() are one-shot -
         // ESP_ERR_INVALID_STATE on a second call is expected if something
-        // else in the app (there isn't, today) already brought up the
-        // default event loop, so tolerate it rather than ESP_ERROR_CHECK
+        // else already brought up the default event loop (possible under
+        // the Arduino core), so tolerate it rather than ESP_ERROR_CHECK
         // aborting on it.
         esp_err_t err = esp_netif_init();
         if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) ESP_ERROR_CHECK(err);
@@ -78,18 +75,15 @@ namespace network
         ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &wifi_config));
         ESP_ERROR_CHECK(esp_wifi_start());
 
-        // Coexistence tuning (see NET log tag history) reduced but never
-        // eliminated Classic BT starving under the AP's beacon timer on
-        // pioarduino - which is exactly why this whole function is
-        // bt-codecs-only now (see network.h). Kept here anyway: it's a
-        // legitimate, harmless bias on a target that doesn't actually
-        // need it to survive, and cheap insurance if bt-codecs is ever
-        // pushed harder (more simultaneous BT load) in the future.
+        // Coexistence tuning reduced but never eliminated Classic BT
+        // starving under the AP's beacon timer - which is why WiFi and
+        // A2DP are mutually exclusive at boot (see network.h). Kept
+        // anyway: harmless in AP mode, where the only BT activity is the
+        // idle controller from btbonds::init().
         esp_err_t coex_err = esp_coex_preference_set(ESP_COEX_PREFER_BT);
         if (coex_err != ESP_OK) ESP_LOGW("NET", "esp_coex_preference_set(BT) failed: %d", coex_err);
 
         ESP_LOGI("NET", "AP started: SSID=%s auth=%s", ssid,
                  wifi_config.ap.authmode == WIFI_AUTH_OPEN ? "open" : "WPA2-PSK");
     }
-#endif
-}
+}

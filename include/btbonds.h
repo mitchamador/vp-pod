@@ -1,6 +1,5 @@
 #pragma once
 
-#ifndef ARDUINO
 #include "esp_err.h"
 #include <string>
 #include <vector>
@@ -11,7 +10,7 @@
 /// esp_bt_gap_get_bond_device_* / esp_bt_gap_remove_bond_device need a
 /// running controller + Bluedroid. init() brings up exactly that and
 /// nothing more: no A2DP/AVRCP, not connectable, not discoverable - the
-/// radio just sits idle. bt-codecs only, same as network/webui.
+/// radio just sits idle.
 namespace btbonds
 {
     struct Device
@@ -42,4 +41,3 @@ namespace btbonds
     /// still in the bond table after the wait.
     esp_err_t forget(const std::string &mac);
 }
-#endif

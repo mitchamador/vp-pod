@@ -5,17 +5,13 @@
 /// @brief MAC-suffix helper + WiFi bring-up for the web UI
 /// (settings/device management/OTA).
 ///
-/// startAccessPoint() is bt-codecs-only (see the #ifndef ARDUINO guard
-/// below) - on pioarduino, running the AP alongside the already-active
-/// A2DP Bluetooth connection starved Classic BT of coexistence airtime
-/// badly enough to repeatedly fail the connection and eventually crash
-/// Bluedroid outright (confirmed by testing with the AP call removed
-/// entirely - BT then connects cleanly). bt-codecs doesn't hit this.
-/// pioarduino is a secondary/legacy target already, so rather than chase
-/// coexistence tuning further, the web UI simply isn't built for it.
-/// Revisit only as a deliberate separate feature (fully separate AP-only
-/// vs BT-only boot paths, not both at once) if it's ever actually needed
-/// there.
+/// startAccessPoint() is only ever called in AP/web-UI boot mode (see
+/// main.cpp setup()), never alongside the A2DP Bluetooth connection:
+/// running both at once starved Classic BT of coexistence airtime on
+/// both targets (pioarduino: failed connections and eventually a
+/// Bluedroid crash; bt-codecs: audio and metadata silently stop, nothing
+/// logged). So WiFi and Bluetooth are mutually exclusive at the boot
+/// level, same on pioarduino and bt-codecs.
 namespace network
 {
     /// @brief Last 3 bytes of the chip's base MAC, as 6 uppercase hex
@@ -30,15 +26,13 @@ namespace network
     /// formatting, nothing WiFi/coexistence-related.
     std::string macSuffix();
 
-#ifndef ARDUINO
     /// @brief Initializes esp_netif/the default event loop (once, safe to
     /// call multiple times) and starts the ESP32 as a WiFi Access Point.
-    /// bt-codecs only - see the file comment above.
+    /// AP/web-UI boot mode only - see the file comment above.
     /// @param ssid AP SSID.
     /// @param password AP password. Empty starts an open (unsecured)
     /// network; a non-empty password shorter than 8 characters is
     /// rejected in favor of an open network, since WPA2-PSK itself
     /// requires 8+ characters and would otherwise fail to apply silently.
     void startAccessPoint(const char *ssid, const char *password);
-#endif
 }
