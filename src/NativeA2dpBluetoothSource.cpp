@@ -134,15 +134,6 @@ bool NativeA2dpBluetoothSource::isConnected() const
     return _a2dp.get_connection_state() == ESP_A2D_CONNECTION_STATE_CONNECTED;
 }
 
-void NativeA2dpBluetoothSource::forgetConnection()
-{
-    if (_a2dp.get_connection_state() != ESP_A2D_CONNECTION_STATE_DISCONNECTED)
-    {
-        _a2dp.disconnect();
-    }
-    _a2dp.clean_last_connection();
-}
-
 //-----------------------------------------------------------------------
 //|                      AVRC metadata queue/task                       |
 //-----------------------------------------------------------------------

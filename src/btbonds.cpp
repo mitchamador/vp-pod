@@ -1,4 +1,5 @@
 #include "btbonds.h"
+#include "PeerNameCache.h"
 
 #include "esp_bt.h"
 #include "esp_bt_main.h"
@@ -15,10 +16,6 @@ namespace btbonds
 {
     static const char *TAG = "BTBONDS";
 
-    // pn_* name cache: same namespace/keys the A2DP backends use on both
-    // targets (IBluetoothPlaybackSource::_macToKey). This is another copy
-    // of the key format - fold them into one helper when convenient.
-    static const char *NVS_NS = "a2dp";
 #ifdef ARDUINO
     // pioarduino: the "last connection" blob is owned by the ESP32-A2DP
     // library (BluetoothA2DPCommon::write_address) and lives in its own
@@ -31,13 +28,6 @@ namespace btbonds
     static const char *LAST_BDA_KEY = "last_bda";
 
     static bool s_ready = false;
-
-    static void macToKey(const esp_bd_addr_t bda, char out[16])
-    {
-        // "pn_" + 12 hex chars = 15 chars, right at the NVS key length limit.
-        snprintf(out, 16, "pn_%02x%02x%02x%02x%02x%02x",
-                 bda[0], bda[1], bda[2], bda[3], bda[4], bda[5]);
-    }
 
     static std::string macToString(const esp_bd_addr_t bda)
     {
@@ -159,26 +149,13 @@ namespace btbonds
         int count = 0;
         if (!getBonds(bonds, count)) return false;
 
-        // Namespace may not exist yet (nothing ever cached) - that just
-        // means no names, not an error.
-        nvs_handle_t handle;
-        bool have_ns = nvs_open(NVS_NS, NVS_READONLY, &handle) == ESP_OK;
-
         for (int i = 0; i < count; i++)
         {
             Device d;
             d.mac = macToString(bonds[i]);
-            if (have_ns)
-            {
-                char key[16];
-                macToKey(bonds[i], key);
-                char name[ESP_BT_GAP_MAX_BDNAME_LEN + 1];
-                size_t len = sizeof(name);
-                if (nvs_get_str(handle, key, name, &len) == ESP_OK) d.name = name;
-            }
+            peer_names::lookup(bonds[i], d.name); // stays empty if never resolved
             out.push_back(std::move(d));
         }
-        if (have_ns) nvs_close(handle);
         return true;
     }
 
@@ -211,19 +188,12 @@ namespace btbonds
         // App-level state, cleaned up whether or not the bond was still
         // there - this also clears a stale pn_* entry the sweep hadn't
         // caught yet.
-        nvs_handle_t handle;
-        if (nvs_open(NVS_NS, NVS_READWRITE, &handle) == ESP_OK)
-        {
-            char key[16];
-            macToKey(bda, key);
-            nvs_erase_key(handle, key); // ESP_ERR_NVS_NOT_FOUND is fine
-            nvs_commit(handle);
-            nvs_close(handle);
-        }
+        peer_names::erase(bda);
 
         // Mirrors clean_last_connection() of both backends: without
         // dropping last_bda a forgotten device would still be the
         // autoreconnect target on the next normal-mode boot.
+        nvs_handle_t handle;
         if (nvs_open(LAST_BDA_NS, NVS_READWRITE, &handle) == ESP_OK)
         {
             uint8_t last[ESP_BD_ADDR_LEN];

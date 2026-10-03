@@ -97,49 +97,6 @@ bool Esp32A2dpBluetoothSource::isConnected() const
     return _a2dp.get_connection_state() == ESP_A2D_CONNECTION_STATE_CONNECTED;
 }
 
-void Esp32A2dpBluetoothSource::forgetConnection()
-{
-    static const esp_bd_addr_t zero_bda = {0};
-    esp_bd_addr_t *last = _a2dp.get_last_peer_address();
-    bool have_target = last != nullptr && memcmp(*last, zero_bda, sizeof(zero_bda)) != 0;
-
-    if (have_target)
-    {
-        // Actually forget the pairing at the Bluetooth stack level -
-        // BluetoothA2DPCommon::clean_last_connection() (below) only clears
-        // the library's own last-connection NVS blob (confirmed by reading
-        // its source: it just zeroes and re-persists last_connection), not
-        // the real bond. Same gap NativeA2DPSink had, same fix.
-        // get_last_peer_address() (not get_current_peer_address()) so this
-        // also works when called with no active connection - it must run
-        // before clean_last_connection() zeroes it out below.
-        esp_err_t err = esp_bt_gap_remove_bond_device(*last);
-        ESP_LOGI("BT_SRC", "remove_bond_device(%02x:%02x:%02x:%02x:%02x:%02x): %s",
-                 (*last)[0], (*last)[1], (*last)[2], (*last)[3], (*last)[4], (*last)[5],
-                 esp_err_to_name(err));
-
-        // Drop this device's cached peer name too (see
-        // IBluetoothPlaybackSource::_rememberPeerName/_sweepStalePeerNames
-        // for where the pn_* cache is normally written/swept) - don't wait
-        // for the next sweep to catch up.
-        char key[16];
-        _macToKey(*last, key);
-        nvs_handle_t handle;
-        if (nvs_open("a2dp", NVS_READWRITE, &handle) == ESP_OK)
-        {
-            nvs_erase_key(handle, key);
-            nvs_commit(handle);
-            nvs_close(handle);
-        }
-    }
-
-    if (_a2dp.get_connection_state() != ESP_A2D_CONNECTION_STATE_DISCONNECTED)
-    {
-        _a2dp.disconnect();
-    }
-    _a2dp.clean_last_connection();
-}
-
 //-----------------------------------------------------------------------
 //|                      AVRC metadata queue/task                       |
 //-----------------------------------------------------------------------

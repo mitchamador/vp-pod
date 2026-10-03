@@ -45,7 +45,6 @@ public:
     void volume_down() override { _a2dp.volume_down(); }
 
     bool isConnected() const override;
-    void forgetConnection() override;
 
     void doSetVolume(uint8_t volume) override;
     uint8_t doGetVolume() override;

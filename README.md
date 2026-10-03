@@ -17,6 +17,7 @@ Unlike a generic A2DP receiver, this project is focused on seamless integration 
 * Improved metadata synchronization for reliable track change notifications
 * Audio output automatically reconfigures to the negotiated sample rate/bit depth/channel count, rather than assuming fixed CD-quality SBC
 * Persistent, runtime-configurable settings (seek-as-volume, peer-name usage, track-position and zero-volume workarounds, suspend timeout, ...) stored in NVS — no longer build-time-only `#define`s
+* Built-in web UI (WiFi access point mode) for changing settings, forgetting paired Bluetooth devices and updating the firmware over the air - see [Web UI](#web-ui)
 * `Disabled` / `Suspended` / `Enabled` connection state machine: a brief Bluetooth dropout no longer causes the MMI to switch away from the active source — DCD stays asserted and UART keeps responding until a configurable grace period elapses
 * Platform abstraction layer to simplify migration from Arduino to ESP-IDF
 
@@ -64,8 +65,7 @@ Current work is mainly focused on:
 * removing remaining Arduino framework dependencies from the iAP core and shared utility code;
 * migrating off deprecated ESP-IDF APIs (legacy I2S driver already replaced with `i2s_std`);
 * unifying code style across the codebase;
-* improving AVRCP metadata handling;
-* a web-based configuration UI, now that settings are persisted at runtime (`storage::`) rather than build-time `#define`s.
+* improving AVRCP metadata handling.
 
 ## Hardware
 
@@ -151,6 +151,55 @@ If you have Python installed, you can use the official CLI tool:
 4. Check the **checkboxes** next to all three files.
 5. Select your **COM port** and set the speed (BaudRate) to `115200` or `921600`.
 6. Click **ERASE** to clear flash when flashing first time, then click **START** to flash the device.
+
+## Web UI
+
+Settings, the list of paired Bluetooth devices and firmware updates are available through a built-in web page. It runs in a separate **AP mode**: the device starts a WiFi access point and does *not* start the Bluetooth player. WiFi and A2DP cannot run together (audio and metadata get lost, connections fail), so the two modes are mutually exclusive. The behavior is the same on both the Arduino (`pioarduino`) and the native ESP-IDF (`bt-codecs`) builds.
+
+### Entering AP mode
+
+Either of these reboots the device into AP mode:
+
+* hold `SWITCH_MODE_KEY` for longer than `MODE_SWITCH_HOLD_MS` (5 s by default);
+* toggle Shuffle on the head unit 4 times in a row (no more than `MODE_SWITCH_GESTURE_WINDOW_MS`, 3 s, between toggles) - for boards without a button.
+
+Then connect to the `vp-pod-XXXXXX` network (the suffix is the last bytes of the MAC address), default password `PASSW0RD`, and open `http://192.168.4.1`.
+
+To leave AP mode, press **Restart to normal mode** on the page. If nobody uses the page for `AP_IDLE_TIMEOUT_S` seconds (600 by default), the device restarts into normal mode by itself. While the page is open and visible in the browser it pings the device every 30 s, so the timeout does not fire under someone who is still using it; a phone that left the network or locked its screen stops pinging. Set it to 0 to disable the timeout.
+
+### What the page offers
+
+* **Paired devices** - the list of Bluetooth bonds (MAC address and, if it was received on connect, the name) with a **Forget** button. This is a real unpair: the bond is removed from the Bluetooth stack and the device stops being the auto-reconnect target.
+* **Settings** - seek mode, track position and zero-volume workarounds, use of the peer name, iPod name, suspend timeout, track title transliteration, Bluetooth name, AP SSID and password. Changes are saved to NVS and applied after the restart into normal mode; the AP SSID and password apply the next time AP mode is entered.
+* **Firmware update** - upload of a firmware `.bin`, see below.
+
+### Firmware update (OTA)
+
+Upload is available only if the AP password **the access point was started with** is not empty, is at least 8 characters long and is not the default (`AP_PASSWORD_DEFAULT`). Changing the password on the page is not enough: the new password takes effect the next time AP mode is entered, and only then does upload become available.
+
+* The image must be built by the same environment as the running firmware (the project name inside the image is checked). Switching between `pioarduino` and `bt-codecs` is a serial-flash job.
+* The image is written to the inactive slot, the running firmware is not touched. On any error (dropped connection, broken file, flash write error) the device keeps running the old firmware.
+* Rollback: a freshly flashed image confirms itself after `APP_VALIDATE_AFTER_MS` (10 s) of uptime. If the device resets earlier (crash on startup, power removed), the bootloader returns to the previous firmware.
+* Rollback works if the bootloader on the board was built with rollback enabled (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`); otherwise the image is accepted immediately.
+
+### Build options (`esPod_conf.h`)
+
+| Macro | Default | Purpose |
+|---|---|---|
+| `MODE_SWITCH_HOLD_MS` | 5000 | `SWITCH_MODE_KEY` hold time to enter AP mode |
+| `MODE_SWITCH_GESTURE_TOGGLE_COUNT` | 4 | Shuffle toggles needed to enter AP mode |
+| `MODE_SWITCH_GESTURE_WINDOW_MS` | 3000 | maximum pause between Shuffle toggles |
+| `AP_SSID_PREFIX` | `vp-pod` | access point name prefix |
+| `AP_PASSWORD_DEFAULT` | `PASSW0RD` | default AP password (firmware upload is disabled while it is in use) |
+| `AP_IDLE_TIMEOUT_S` | 600 | automatic exit from AP mode without activity, 0 disables |
+| `APP_VALIDATE_AFTER_MS` | 10000 | uptime after which a new image confirms itself |
+
+### Internals
+
+* `network` brings up the access point; `webui` is the HTTP server and API (`/api/settings`, `/api/devices`, `/api/forget`, `/api/info`, `/api/ota`, `/api/restart`); the page itself is in `webui_page.h`.
+* `btbonds` is a minimal idle Bluetooth stack (controller and Bluedroid only, no A2DP, neither discoverable nor connectable) that exists solely to read and clear the bond table in AP mode.
+* `PeerNameCache.h` is the cache of paired device names (`pn_*` keys in the `a2dp` NVS namespace); it is written by the Bluetooth backends on connect and read and cleared by `btbonds`. The bond table of the stack is the source of truth, the cache only adds names.
+* The last connection (the auto-reconnect target) is stored in NVS, in the `a2dp` namespace on `bt-codecs` and in `connected_bda` on `pioarduino` (managed by the ESP32-A2DP library); `btbonds::forget()` clears the right one.
 
 ## Origin
 

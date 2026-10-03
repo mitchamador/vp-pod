@@ -105,11 +105,6 @@ public:
     void set_auto_reconnect(bool reconnect, int count = AUTOCONNECT_TRY_NUM);
     void set_task_core(int core);
 
-    // Forgets the last bonded/reconnect-target device, so the next
-    // start()/connection attempt doesn't auto-reconnect to it. Added for
-    // parity with BluetoothA2DPSink::clean_last_connection().
-    void clean_last_connection();
-
     // Output active
     void set_output_active(bool active);
 
@@ -230,12 +225,4 @@ private:
     bool has_last_connection();
     void get_last_connection();
     void set_last_connection(esp_bd_addr_t bda);
-
-    // Used only to erase this device's cached-peer-name entry (see
-    // clean_last_connection()) as part of a real unpair. The shared
-    // upsert/sweep logic for that cache lives in IBluetoothPlaybackSource
-    // and is driven from NativeA2dpBluetoothSource instead - NativeA2DPSink
-    // deliberately mirrors BluetoothA2DPSink's API surface and doesn't
-    // implement that interface, so it can't reuse those methods directly.
-    static void mac_to_key(const esp_bd_addr_t bda, char out[16]);
 };

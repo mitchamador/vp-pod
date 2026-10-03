@@ -38,10 +38,6 @@ enum class SeekMode : uint8_t
     MaxMode // sentinel, not a real mode, should remain last
 };
 
-// Keep in sync with the last SeekMode value above - used by
-// esPod::cycleSeekMode() to wrap back around to the first mode.
-constexpr uint8_t SEEK_MODE_COUNT = static_cast<uint8_t>(SeekMode::MaxMode);
-
 enum class EspodState : uint8_t
 {
     Disabled,
@@ -145,11 +141,6 @@ public:
     EspodState state() const { return _state; }
     bool isDisabled() const { return _state == EspodState::Disabled; }
 
-    /// @brief Deliberate disconnect (e.g. a physical "reset pairing"
-    /// button) - unlike an unexpected BT dropout, this skips the Suspended
-    /// grace period entirely and goes straight to Disabled.
-    void forgetBtConnection();
-
     /// @brief Loads all persisted settings (currently just seek mode) -
     /// call once, explicitly, from setup()/app startup after storage::init()
     /// has run. Deliberately NOT done in the constructor: esPod is normally
@@ -163,17 +154,6 @@ public:
     /// shuffleStatus and the gesture-tracking members can be private;
     /// nothing outside esPod needs them directly.
     void setShuffle(byte newStatus);
-
-    /// @brief Sets and persists the seek mode - use this instead of writing
-    /// _seekMode directly, so every place that changes it doesn't need to
-    /// remember to save.
-    void setSeekMode(SeekMode mode);
-
-    /// @brief Advances to the next SeekMode (wrapping around), persisting
-    /// the result via setSeekMode(). Nothing in the firmware calls it any
-    /// more (the seek mode is a web UI setting now), but it stays public and
-    /// self-contained for anything that wants it.
-    void cycleSeekMode();
 
 private:
     // shuffleStatus and the gesture-tracking state below are only ever
@@ -247,10 +227,6 @@ private:
 
     uint8_t _lastPeerAddress[6] = {0};
     bool _hasLastPeerAddress = false;
-
-    bool _explicitDisconnectPending = false;
-    uint32_t _explicitDisconnectRequestedAt = 0;
-    static constexpr uint32_t EXPLICIT_DISCONNECT_WINDOW_MS = 5000;
 
     TimerHandle_t _suspendTimer = nullptr;
     static void _suspendTimerCallback(TimerHandle_t xTimer);

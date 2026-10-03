@@ -828,21 +828,6 @@ void esPod::_handleBtConnected()
 
 void esPod::_handleBtDisconnected()
 {
-    if (_explicitDisconnectPending)
-    {
-        _explicitDisconnectPending = false;
-        bool withinWindow = (platform::time_now_ms() - _explicitDisconnectRequestedAt) < EXPLICIT_DISCONNECT_WINDOW_MS;
-        if (withinWindow)
-        {
-            ESP_LOGI(IPOD_TAG, "Explicit disconnect, espod disabled (no suspend grace period)");
-            stopTimer(_suspendTimer);
-            _enterDisabled();
-            return;
-        }
-        // stale flag (forgetConnection() was likely called with no active
-        // session to actually tear down) - fall through to normal handling
-    }
-
     if (_state == EspodState::Suspended)
         return; // failed reconnect attempt - keep the original grace window running
 
@@ -873,14 +858,6 @@ void esPod::_enterEnabled()
     stopTimer(_suspendTimer);
     stopTimer(_reenableSettleTimer);
     _state = EspodState::Enabled;
-}
-
-void esPod::forgetBtConnection()
-{
-    if (_btSource == nullptr) return;
-    _explicitDisconnectPending = true;
-    _explicitDisconnectRequestedAt = platform::time_now_ms();
-    _btSource->forgetConnection();
 }
 
 void esPod::onPlayStateChanged(BtPlayState state)
@@ -1237,29 +1214,6 @@ void esPod::setShuffle(byte newStatus)
     }
 
     shuffleStatus = newStatus;
-}
-
-void esPod::setSeekMode(SeekMode mode)
-{
-    // Leaving PressHoldRelease mid-hold must not strand the peer with a
-    // PRESSED that never gets its RELEASED - send it here before the mode
-    // actually changes, so every caller (not just the Shuffle gesture) is
-    // covered, not just cycleSeekMode().
-    if (_seekMode == SeekMode::FastForwardRewindPressHoldRelease && _seekMode != mode) {
-        if (_btSource) {
-            if (_pbCmd == PB_CMD_SEEK_FF) _btSource->endFastForward();
-            else if (_pbCmd == PB_CMD_SEEK_RW) _btSource->endRewind();
-        }
-    }
-    _seekMode = mode;
-    storage::setInt(SettingsKeys::SeekMode, static_cast<int>(mode));
-}
-
-void esPod::cycleSeekMode()
-{
-    uint8_t next = (static_cast<uint8_t>(_seekMode) + 1) % SEEK_MODE_COUNT;
-    setSeekMode(static_cast<SeekMode>(next));
-    ESP_LOGW(IPOD_TAG, "Seek mode changed to: %s", seekModeName(_seekMode));
 }
 
 #pragma endregion
