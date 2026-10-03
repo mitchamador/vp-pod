@@ -20,6 +20,10 @@ h2 { margin-top: 0; margin-bottom: 20px; font-size: 1.5rem; text-align: center; 
 label { display: flex; align-items: center; justify-content: space-between; font-size: 0.95rem; font-weight: 500; cursor: pointer; gap: 12px; width: 100%; color: var(--text-color); }
 input[type="text"], input[type="number"] { background-color: var(--input-bg); border: 1px solid var(--border); color: var(--text-color); padding: 8px 12px; border-radius: 6px; font-size: 0.95rem; outline: none; transition: border-color 0.2s; width: 200px; box-sizing: border-box; }
 input[type="text"]:focus, input[type="number"]:focus { border-color: var(--accent); }
+select { background-color: var(--input-bg); border: 1px solid var(--border); color: var(--text-color); padding: 8px 32px 8px 12px; border-radius: 6px; font-size: 0.95rem; outline: none; transition: border-color 0.2s; width: 200px; box-sizing: border-box; cursor: pointer; text-overflow: ellipsis; appearance: none; -webkit-appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2 4l4 4 4-4' fill='none' stroke='%239a9aa6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 12px center; background-size: 12px; }
+select:hover { border-color: #52525b; }
+select:focus { border-color: var(--accent); }
+select option { background-color: var(--input-bg); color: var(--text-color); }
 input[type="checkbox"] { appearance: none; -webkit-appearance: none; width: 20px; height: 20px; background-color: var(--input-bg); border: 2px solid var(--border); border-radius: 4px; position: relative; cursor: pointer; outline: none; transition: background-color 0.2s, border-color 0.2s; flex-shrink: 0; }
 input[type="checkbox"]:hover { border-color: #52525b; }
 input[type="checkbox"]:checked { background-color: var(--accent); border-color: var(--accent); }
@@ -62,6 +66,14 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 </div>
 
 <script>
+// Labels for the seek_mode setting; the index is the SeekMode enum value in
+// esPod.h (keep in sync). The API itself still carries the plain number.
+const SEEK_MODES = [
+  'Volume (click)',
+  'FF / RW (click)',
+  'FF / RW (hold)'
+];
+
 async function loadSettings() {
   const res = await fetch('/api/settings');
   const settings = await res.json();
@@ -73,14 +85,34 @@ async function loadSettings() {
     row.className = 'form-group';
     const label = document.createElement('label');
     label.textContent = key + ': ';
-    let input = document.createElement('input');
-    if (typeof value === 'boolean') {
+    let input;
+    if (key === 'seek_mode' && typeof value === 'number') {
+      input = document.createElement('select');
+      SEEK_MODES.forEach(function (text, i) {
+        const opt = document.createElement('option');
+        opt.value = String(i);
+        opt.textContent = text;
+        input.appendChild(opt);
+      });
+      if (!(value >= 0 && value < SEEK_MODES.length)) {
+        // A value this page doesn't know about (newer firmware): keep it
+        // selectable instead of silently saving a different one.
+        const opt = document.createElement('option');
+        opt.value = String(value);
+        opt.textContent = 'Unknown (' + value + ')';
+        input.appendChild(opt);
+      }
+      input.value = String(value);
+    } else if (typeof value === 'boolean') {
+      input = document.createElement('input');
       input.type = 'checkbox';
       input.checked = value;
     } else if (typeof value === 'number') {
+      input = document.createElement('input');
       input.type = 'number';
       input.value = value;
     } else {
+      input = document.createElement('input');
       input.type = 'text';
       input.value = value;
     }
@@ -153,7 +185,7 @@ async function forgetDevice(d) {
 document.getElementById('save-settings').addEventListener('click', async function () {
   const form = document.getElementById('settings-form');
   const payload = {};
-  form.querySelectorAll('input').forEach(function (input) {
+  form.querySelectorAll('input, select').forEach(function (input) {
     const key = input.dataset.key;
     if (input.dataset.type === 'boolean') payload[key] = input.checked;
     else if (input.dataset.type === 'number') payload[key] = Number(input.value);
