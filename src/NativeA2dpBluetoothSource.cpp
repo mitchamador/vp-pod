@@ -320,7 +320,7 @@ void NativeA2dpBluetoothSource::_audioStateChangedTrampoline(esp_a2d_audio_state
 
     if (self->_audioOutput != nullptr)
         self->_audioOutput->_updatePlayingState(state == ESP_A2D_AUDIO_STATE_STARTED ? PLAY_STATUS_PLAY :
-                                               (state == ESP_A2D_AUDIO_STATE_STOPPED ? PLAY_STATUS_STOP :
+                                               (state == ESP_A2D_AUDIO_STATE_SUSPEND ? PLAY_STATUS_STOP :
                                                                                        PLAY_STATUS_PAUSE));
 }
 

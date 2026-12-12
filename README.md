@@ -6,9 +6,7 @@ Unlike a generic A2DP receiver, this project is focused on seamless integration 
 
 ## Features
 
-* Bluetooth A2DP audio streaming, with two interchangeable backends:
-  * the [ESP32-A2DP](https://github.com/pschatzmann/ESP32-A2DP) library (Arduino)
-  * a native ESP-IDF/Bluedroid backend, for use with a patched ESP-IDF build that adds AAC/aptX codec support
+* Bluetooth A2DP audio streaming through a native ESP-IDF/Bluedroid backend, built against a patched ESP-IDF 6.1.0 that adds AAC/aptX codec support
 * AVRCP playback control, with automatic reconnection to the last known device
 * Track, artist, album and playback status synchronization
 * iPod Accessory Protocol (iAP) emulation
@@ -19,7 +17,7 @@ Unlike a generic A2DP receiver, this project is focused on seamless integration 
 * Persistent, runtime-configurable settings (seek-as-volume, peer-name usage, track-position and zero-volume workarounds, suspend timeout, ...) stored in NVS — no longer build-time-only `#define`s
 * Built-in web UI (WiFi access point mode) for changing settings, forgetting paired Bluetooth devices and updating the firmware over the air - see [Web UI](#web-ui)
 * `Disabled` / `Suspended` / `Enabled` connection state machine: a brief Bluetooth dropout no longer causes the MMI to switch away from the active source — DCD stays asserted and UART keeps responding until a configurable grace period elapses
-* Platform abstraction layer to simplify migration from Arduino to ESP-IDF
+* Platform abstraction layer, which made the migration from Arduino to native ESP-IDF possible
 
 ## Project goals
 
@@ -46,7 +44,7 @@ The project is being gradually refactored into independent modules, each exposed
 * **UART interface** (`IUart`) — `ArduinoUart` / `EspIdfUart`
 * **Platform abstraction** (`platform::` namespace) — time (`time_now_ms`/`delay_ms`) and GPIO (`gpio_configure`/`gpio_write`/`gpio_read`), each independently switchable between the Arduino and ESP-IDF implementation
 * **Bluetooth backend** (`IBluetoothPlaybackSource` / `IBluetoothSourceEvents`) — outgoing playback commands and incoming connection/metadata/position events, decoupled from any specific Bluetooth stack:
-  * `Esp32A2dpBluetoothSource`, backed by the ESP32-A2DP library
+  * `Esp32A2dpBluetoothSource`, backed by the [ESP32-A2DP](https://github.com/pschatzmann/ESP32-A2DP) library (Arduino; not built any more, see the note below)
   * `NativeA2dpBluetoothSource`, backed by a native ESP-IDF/Bluedroid wrapper (`NativeA2dpBluetoothSink`)
 * **Audio output** (`IAudioOutput`) — where decoded PCM actually goes, reconfigurable on the fly as the negotiated codec format changes:
   * `Esp32I2sAudioOutput` (AudioTools `I2SStream`)
@@ -55,9 +53,11 @@ The project is being gradually refactored into independent modules, each exposed
 
 The iAP core (`esPod` and the `L0x0x` command handlers) talks only to these interfaces and has no knowledge of Arduino, a specific Bluetooth library, or a specific I2S driver.
 
+Note: the `pioarduino` (Arduino framework) build profile has been removed, so the Arduino-based implementations above (`ArduinoUart`, `Esp32A2dpBluetoothSource`, `Esp32I2sAudioOutput`, the `ArduinoNvs` storage) are not built by any profile at the moment. Only the native ESP-IDF implementations are built and tested.
+
 ## Project status
 
-The project is under active development. Both Bluetooth backends are functional, including automatic reconnection; the native ESP-IDF backend is the current focus, since it is what unlocks the patched-codec (AAC/aptX) build.
+The project is under active development. The native ESP-IDF backend is functional, including automatic reconnection, and is the only one built now: the `pioarduino` (Arduino framework) profile has been removed, and the project builds against a patched ESP-IDF 6.1.0 with AAC/aptX codec support.
 
 Current work is mainly focused on:
 
@@ -108,7 +108,13 @@ Onboard LED (`LED_BUILTIN`, GPIO2) needs no external wiring.
 
 ## Build
 
-The project can be built either as a plain Arduino-framework PlatformIO project (`framework = arduino`, ESP32-A2DP backend), or as a native ESP-IDF project (`framework = espidf`, via `idf.py` or PlatformIO) against a patched ESP-IDF providing AAC/aptX codec support. A hybrid `framework = arduino, espidf` build was explored but is not currently used. See `platformio.ini` / `sdkconfig` for the current build configuration.
+The project is built with PlatformIO as a native ESP-IDF project (`framework = espidf`, environment `bt-codecs`) against a patched ESP-IDF 6.1.0 that adds AAC/aptX codec support (see [the patched ESP-IDF releases](https://github.com/mitchamador/ESP32-A2DP-SINK-WITH-CODECS-UPDATED/releases)). The `pioarduino` (Arduino framework) profile has been removed.
+
+```bash
+pio run -e bt-codecs
+```
+
+The first build downloads the pioarduino platform package (currently `61.04.00-RC1`), the patched ESP-IDF and the managed `espressif/cjson` component (declared in `src/idf_component.yml`; cJSON is no longer part of the ESP-IDF core), so it needs internet access. The build output (`firmware.bin`, `bootloader.bin`, `partitions.bin`, `ota_data_initial.bin`) ends up in `.pio/build/bt-codecs/`. See `platformio.ini` and `sdkconfig.defaults` for the build configuration; the GitHub Actions workflow builds the same environment.
 
 ## ESP32 Flashing Instructions
 
@@ -122,12 +128,15 @@ Extract the downloaded ZIP archive and use one of the tools below to flash your 
 | :--- | :--- |
 | `bootloader.bin` | **`0x1000`** |
 | `partitions.bin` | **`0x8000`** |
+| `ota_data_initial.bin` | **`0xe000`** |
 | `firmware.bin` | **`0x10000`** |
+
+The flash has two application (OTA) slots. `firmware.bin` goes to the first one (`0x10000`), the second slot (`0x200000`) is filled by over-the-air updates, and `ota_data_initial.bin` initializes the OTA data partition, so the first slot is the active one. Flashing over USB is needed for the first installation and when the bootloader or the partition table changes; later firmware updates can be done from the [Web UI](#firmware-update-ota) without a cable.
 
 #### Method 1: Via Web Browser (Recommended)
 1. Open [ESP Tool](https://espressif.github.io/esptool-js/) in Google Chrome or Microsoft Edge.
 2. Connect your ESP32 to the PC via USB and click **Connect** (select your COM port).
-3. Add all three files (`bootloader.bin`, `partitions.bin`, `firmware.bin`) using the **Add File** button.
+3. Add all four files (`bootloader.bin`, `partitions.bin`, `ota_data_initial.bin`, `firmware.bin`) using the **Add File** button.
 4. Enter their respective offsets shown in the table above.
 5. Click **Erase Flash** to clear flash when flashing first time, then click **Program** and wait for the process to complete.
 
@@ -141,20 +150,20 @@ If you have Python installed, you can use the official CLI tool:
 3. Run the following command to erase the flash (if needed) and upload new firmware (replace `/dev/ttyUSB0` with your actual serial port):
    ```bash
    esptool.py --chip esp32 --port /dev/ttyUSB0 --baud 921600 erase_flash
-   esptool.py --chip esp32 --port /dev/ttyUSB0 --baud 921600 write_flash -z 0x1000 bootloader.bin 0x8000 partitions.bin 0x10000 firmware.bin
+   esptool.py --chip esp32 --port /dev/ttyUSB0 --baud 921600 write_flash -z 0x1000 bootloader.bin 0x8000 partitions.bin 0xe000 ota_data_initial.bin 0x10000 firmware.bin
    ```
 
 #### Method 3: Via Flash Download Tool (Windows)
 1. Download and run [Espressif Flash Download Tool](https://docs.espressif.com/projects/esp-test-tools/en/latest/esp32/production_stage/tools/flash_download_tool.html).
 2. Select Chip Type: **ESP32** (WorkMode: *Developer*).
-3. In the top rows, select the paths to the three files and enter their offsets.
-4. Check the **checkboxes** next to all three files.
+3. In the top rows, select the paths to the four files and enter their offsets.
+4. Check the **checkboxes** next to all four files.
 5. Select your **COM port** and set the speed (BaudRate) to `115200` or `921600`.
 6. Click **ERASE** to clear flash when flashing first time, then click **START** to flash the device.
 
 ## Web UI
 
-Settings, the list of paired Bluetooth devices and firmware updates are available through a built-in web page. It runs in a separate **AP mode**: the device starts a WiFi access point and does *not* start the Bluetooth player. WiFi and A2DP cannot run together (audio and metadata get lost, connections fail), so the two modes are mutually exclusive. The behavior is the same on both the Arduino (`pioarduino`) and the native ESP-IDF (`bt-codecs`) builds.
+Settings, the list of paired Bluetooth devices and firmware updates are available through a built-in web page. It runs in a separate **AP mode**: the device starts a WiFi access point and does *not* start the Bluetooth player. WiFi and A2DP cannot run together (audio and metadata get lost, connections fail), so the two modes are mutually exclusive.
 
 ### Entering AP mode
 
@@ -177,10 +186,11 @@ To leave AP mode, press **Restart to normal mode** on the page. If nobody uses t
 
 Upload is available only if the AP password **the access point was started with** is not empty, is at least 8 characters long and is not the default (`AP_PASSWORD_DEFAULT`). Changing the password on the page is not enough: the new password takes effect the next time AP mode is entered, and only then does upload become available.
 
-* The image must be built by the same environment as the running firmware (the project name inside the image is checked). Switching between `pioarduino` and `bt-codecs` is a serial-flash job.
+* Upload the `firmware.bin` of the new release (or your own build). The project name inside the image is checked, so an image of some other project is rejected.
+* Only the application is updated over the air: the bootloader, the partition table and the OTA data are not. If a release changes them, flash the full set over USB (see above).
 * The image is written to the inactive slot, the running firmware is not touched. On any error (dropped connection, broken file, flash write error) the device keeps running the old firmware.
 * Rollback: a freshly flashed image confirms itself after `APP_VALIDATE_AFTER_MS` (10 s) of uptime. If the device resets earlier (crash on startup, power removed), the bootloader returns to the previous firmware.
-* Rollback works if the bootloader on the board was built with rollback enabled (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`); otherwise the image is accepted immediately.
+* Rollback is enabled in `sdkconfig.defaults` (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`), which is part of the bootloader, so flash `bootloader.bin` from the same release.
 
 ### Build options (`esPod_conf.h`)
 
@@ -199,7 +209,7 @@ Upload is available only if the AP password **the access point was started with*
 * `network` brings up the access point; `webui` is the HTTP server and API (`/api/settings`, `/api/devices`, `/api/forget`, `/api/info`, `/api/ota`, `/api/restart`); the page itself is in `webui_page.h`.
 * `btbonds` is a minimal idle Bluetooth stack (controller and Bluedroid only, no A2DP, neither discoverable nor connectable) that exists solely to read and clear the bond table in AP mode.
 * `PeerNameCache.h` is the cache of paired device names (`pn_*` keys in the `a2dp` NVS namespace); it is written by the Bluetooth backends on connect and read and cleared by `btbonds`. The bond table of the stack is the source of truth, the cache only adds names.
-* The last connection (the auto-reconnect target) is stored in NVS, in the `a2dp` namespace on `bt-codecs` and in `connected_bda` on `pioarduino` (managed by the ESP32-A2DP library); `btbonds::forget()` clears the right one.
+* The last connection (the auto-reconnect target) is stored in NVS (`last_bda` key in the `a2dp` namespace); `btbonds::forget()` clears it together with the bond.
 
 ## Origin
 

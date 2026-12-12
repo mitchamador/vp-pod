@@ -22,7 +22,7 @@
 class NativeI2sAudioOutput : public IAudioOutput
 {
 public:
-    NativeI2sAudioOutput(i2s_port_t port, int pinBck, int pinWs, int pinDataOut);
+    NativeI2sAudioOutput(int port, int pinBck, int pinWs, int pinDataOut);
     ~NativeI2sAudioOutput() override;
 
     void doBegin(uint32_t sampleRate, uint8_t bitsPerSample, uint8_t channels) override;
@@ -30,7 +30,7 @@ public:
     void doStop() override;
 
 private:
-    i2s_port_t _port;
+    int _port;
     int _pinBck, _pinWs, _pinDataOut;
     bool _installed = false;
     i2s_chan_handle_t _txChan;

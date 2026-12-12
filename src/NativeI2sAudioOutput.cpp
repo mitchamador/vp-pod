@@ -4,7 +4,7 @@
 
 #include "esp_log.h"
 
-NativeI2sAudioOutput::NativeI2sAudioOutput(i2s_port_t port, int pinBck, int pinWs, int pinDataOut)
+NativeI2sAudioOutput::NativeI2sAudioOutput(int port, int pinBck, int pinWs, int pinDataOut)
     : _port(port), _pinBck(pinBck), _pinWs(pinWs), _pinDataOut(pinDataOut)
 {
 }
