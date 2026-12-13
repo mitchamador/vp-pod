@@ -208,6 +208,8 @@ void NativeA2DPSink::av_hdl_a2d_evt(uint16_t event, void *p_param) {
         ESP_LOGI(BT_AV_TAG, "conn state %d [%02x:%02x:%02x:%02x:%02x:%02x]",
             connection_state, bda[0],bda[1],bda[2],bda[3],bda[4],bda[5]);
         if (connection_state == ESP_A2D_CONNECTION_STATE_DISCONNECTED) {
+            avrc_ready = false;
+            cancel_pending_play("A2DP disconnected");
             ESP_LOGW(BT_AV_TAG, "disconnect reason: %d (0=NORMAL/local, 1=ABNORMAL/link failure)", a2d->conn_stat.disc_rsn);
             esp_err_t scan_err = esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_GENERAL_DISCOVERABLE); ESP_LOGI(TAG, "set_scan_mode: %s", esp_err_to_name(scan_err));
             if (scan_err != ESP_OK) { ESP_LOGE(TAG, "set_scan_mode failed: %s", esp_err_to_name(scan_err)); }
@@ -238,6 +240,9 @@ void NativeA2DPSink::av_hdl_a2d_evt(uint16_t event, void *p_param) {
     }
     case ESP_A2D_AUDIO_STATE_EVT:
         ESP_LOGI(BT_AV_TAG, "audio state %d", a2d->audio_stat.state);
+        // The peer is already playing (e.g. started on the phone itself),
+        // so a deferred PLAY has nothing left to do.
+        if (a2d->audio_stat.state == ESP_A2D_AUDIO_STATE_STARTED) cancel_pending_play("peer started playback");
         if (audio_state_cb) audio_state_cb(a2d->audio_stat.state, this);
         break;
     case ESP_A2D_PROF_STATE_EVT:
@@ -419,6 +424,8 @@ void NativeA2DPSink::av_hdl_avrc_ct_evt(uint16_t event, void *p_param) {
         if (avrc_connection_state) {
             esp_avrc_ct_send_get_rn_capabilities_cmd(0);
         } else {
+            avrc_ready = false;
+            cancel_pending_play("AVRCP disconnected");
             s_avrc_peer_rn_cap.bits = 0;
             if (avrc_connection_state_cb) avrc_connection_state_cb(avrc_connection_state);
         }
@@ -432,6 +439,8 @@ void NativeA2DPSink::av_hdl_avrc_ct_evt(uint16_t event, void *p_param) {
         s_avrc_peer_rn_cap.bits = rc->get_rn_caps_rsp.evt_set.bits;
         av_new_track(); av_playback_changed(); av_play_pos_changed();
         if (avrc_connection_state_cb) avrc_connection_state_cb(avrc_connection_state);
+        avrc_ready = true;
+        schedule_pending_play_flush();
         break;
     case ESP_AVRC_CT_METADATA_RSP_EVT:
         ESP_LOGI(BT_AV_TAG, "AVRC metadata rsp: attribute id 0x%x, %s",
@@ -470,9 +479,55 @@ void NativeA2DPSink::execute_avrc_command(int cmd) {
     esp_avrc_ct_send_passthrough_cmd(0, (uint8_t)cmd, ESP_AVRC_PT_CMD_STATE_RELEASED);
 }
 
-void NativeA2DPSink::play()        { execute_avrc_command(ESP_AVRC_PT_CMD_PLAY); }
-void NativeA2DPSink::pause()       { execute_avrc_command(ESP_AVRC_PT_CMD_PAUSE); }
-void NativeA2DPSink::stop()        { execute_avrc_command(ESP_AVRC_PT_CMD_STOP); }
+void NativeA2DPSink::play() {
+    // Passthrough commands need an established AVRCP link; without one the
+    // stack drops them without any error. Remember the request and let the
+    // AVRCP-ready handler send it. Both sides use exchange(), so exactly one
+    // of them sends it even if AVRCP becomes ready right now.
+    pending_play_since_ms = (uint32_t)(esp_timer_get_time() / 1000);
+    pending_play = true;
+    if (!avrc_ready) {
+        ESP_LOGI(BT_AV_TAG, "play requested before AVRCP is ready - deferred");
+        return;
+    }
+    send_pending_play_if_any();
+}
+
+void NativeA2DPSink::send_pending_play_if_any() {
+    if (!pending_play.exchange(false)) return;
+    uint32_t age_ms = (uint32_t)(esp_timer_get_time() / 1000) - pending_play_since_ms.load();
+    if (age_ms > PENDING_PLAY_TIMEOUT_MS) {
+        ESP_LOGW(BT_AV_TAG, "deferred play dropped: requested %u ms ago", (unsigned) age_ms);
+        return;
+    }
+    if (!avrc_ready) return; // AVRCP went away again in the meantime
+    ESP_LOGI(BT_AV_TAG, "sending PLAY (requested %u ms ago)", (unsigned) age_ms);
+    execute_avrc_command(ESP_AVRC_PT_CMD_PLAY);
+}
+
+// Runs from the AVRCP event handler (the app_work task), which must not block:
+// execute_avrc_command() sleeps 100 ms and the settle delay comes on top, with
+// metadata events queued behind it. So the actual send happens in a short-lived
+// task of its own.
+void NativeA2DPSink::schedule_pending_play_flush() {
+    if (!pending_play) return;
+    BaseType_t ok = xTaskCreate([](void *) {
+        vTaskDelay(pdMS_TO_TICKS(PENDING_PLAY_SETTLE_MS));
+        if (instance) instance->send_pending_play_if_any();
+        vTaskDelete(nullptr);
+    }, "pending_play", 3072, nullptr, 5, nullptr);
+    if (ok != pdPASS) {
+        ESP_LOGW(BT_AV_TAG, "could not start the deferred play task - sending PLAY directly");
+        send_pending_play_if_any();
+    }
+}
+
+void NativeA2DPSink::cancel_pending_play(const char *why) {
+    if (pending_play.exchange(false)) ESP_LOGI(BT_AV_TAG, "deferred play cancelled: %s", why);
+}
+
+void NativeA2DPSink::pause() { cancel_pending_play("pause requested"); execute_avrc_command(ESP_AVRC_PT_CMD_PAUSE); }
+void NativeA2DPSink::stop()  { cancel_pending_play("stop requested");  execute_avrc_command(ESP_AVRC_PT_CMD_STOP); }
 void NativeA2DPSink::next()        { execute_avrc_command(ESP_AVRC_PT_CMD_FORWARD); }
 void NativeA2DPSink::previous()    { execute_avrc_command(ESP_AVRC_PT_CMD_BACKWARD); }
 void NativeA2DPSink::fast_forward(){ execute_avrc_command(ESP_AVRC_PT_CMD_FAST_FORWARD); }

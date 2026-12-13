@@ -156,6 +156,28 @@ private:
     uint16_t m_sample_rate = 44100;
     esp_a2d_mct_t audio_type = ESP_A2D_MCT_SBC;
     bool avrc_connection_state = false;
+    // AVRCP is connected *and* the get-RN-capabilities exchange has finished
+    // (the same point at which avrc_connection_state_cb(true) fires). Only
+    // from then on are passthrough commands sent straight away.
+    std::atomic<bool> avrc_ready{false};
+
+    // play() requested before AVRCP was ready. The MMI asks for playback a
+    // few seconds after the phone connects; if the AVRCP link comes up later
+    // than that (depends on the peer and the stack), a passthrough PLAY sent
+    // meanwhile is silently dropped by the stack. So it's remembered here and
+    // sent as soon as AVRCP is ready - unless it became obsolete (see
+    // cancel_pending_play()) or is older than PENDING_PLAY_TIMEOUT_MS.
+    std::atomic<bool> pending_play{false};
+    std::atomic<uint32_t> pending_play_since_ms{0};
+    static constexpr uint32_t PENDING_PLAY_TIMEOUT_MS = 30000;
+    // Pause between "AVRCP ready" and the deferred PLAY, so it doesn't go out
+    // while the requests that were just issued are still in flight: passthrough
+    // commands use label 0, the same as the capabilities request and the first
+    // metadata request.
+    static constexpr uint32_t PENDING_PLAY_SETTLE_MS = 300;
+    void cancel_pending_play(const char *why);
+    void send_pending_play_if_any();
+    void schedule_pending_play_flush();
 
     // AVRCP peer caps
     esp_avrc_rn_evt_cap_mask_t s_avrc_peer_rn_cap = {0};
